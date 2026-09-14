@@ -1,0 +1,965 @@
+/* ============================================================
+   SRAMS — front-end application script
+   dashboard.php calls initApp(SESSION.role).
+   Every list is fetched from /api/; nothing is hard-coded.
+   ============================================================ */
+
+/* ------------------ API ------------------ */
+const API = {
+  async get(path, params = {}) {
+    const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null));
+    const qs = new URLSearchParams(clean).toString();
+    return handle(await fetch(`api/${path}${qs ? '?' + qs : ''}`, { credentials: 'same-origin' }));
+  },
+  async post(path, body) {
+    return handle(await fetch(`api/${path}`, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }));
+  },
+  async form(path, formData) {
+    return handle(await fetch(`api/${path}`, {
+      method: 'POST', credentials: 'same-origin', body: formData,
+    }));
+  },
+};
+async function handle(res) {
+  if (res.status === 401) { location.href = 'index.php'; return { ok: false }; }
+  try { return await res.json(); }
+  catch { return { ok: false, msg: 'Server error — check the PHP error log' }; }
+}
+
+/* ------------------ ROLE CONFIG ------------------
+   The keys match user_role in the database and the value returned by
+   effectiveRole() in includes/auth.php.                              */
+const ROLES = {
+  librarian: {
+    label: 'Librarian (Admin)', home: 'stats',
+    nav: [{ sec: 'Repository' },
+      { page: 'stats',    label: 'Analytics dashboard', icon: '\u25A6' },
+      { page: 'search',   label: 'Browse archive',      icon: '\u2315' },
+      { page: 'outputs',  label: 'Manage outputs',      icon: '\u25A4' },
+      { page: 'agenda',   label: 'Research agenda',     icon: '\u2691' },
+      { sec: 'Administration' },
+      { page: 'accounts', label: 'Roles & accounts',    icon: '\u25C9' },
+      { page: 'logs',     label: 'Activity logs',       icon: '\u2261' },
+      { page: 'settings', label: 'Account settings',    icon: '\u2699' }],
+  },
+  program_head: {
+    label: 'Program Head', home: 'stats',
+    nav: [{ sec: 'Repository' },
+      { page: 'stats',    label: 'Analytics dashboard', icon: '\u25A6' },
+      { page: 'search',   label: 'Browse archive',      icon: '\u2315' },
+      { page: 'outputs',  label: 'Manage outputs',      icon: '\u25A4' },
+      { page: 'agenda',   label: 'Research agenda',     icon: '\u2691' },
+      { sec: 'Administration' },
+      { page: 'accounts', label: 'Faculty & advisers',  icon: '\u25C9' },
+      { page: 'logs',     label: 'Activity logs',       icon: '\u2261' },
+      { page: 'settings', label: 'Account settings',    icon: '\u2699' }],
+  },
+  class_adviser: {
+    label: 'Class Adviser', home: 'stats',
+    nav: [{ sec: 'Repository' },
+      { page: 'stats',    label: 'Analytic reports',    icon: '\u25A6' },
+      { page: 'search',   label: 'Browse archive',      icon: '\u2315' },
+      { page: 'upload',   label: 'Upload output',       icon: '\u21E7' },
+      { page: 'outputs',  label: 'Manage outputs',      icon: '\u25A4' },
+      { page: 'requests', label: 'View requests',       icon: '\u2709', badge: true },
+      { sec: 'My class' },
+      { page: 'accounts', label: 'Students & advisers', icon: '\u25C9' },
+      { page: 'settings', label: 'Account settings',    icon: '\u2699' }],
+  },
+  technical_adviser: {
+    label: 'Technical Adviser', home: 'stats',
+    nav: [{ sec: 'Repository' },
+      { page: 'stats',    label: 'Analytic reports', icon: '\u25A6' },
+      { page: 'search',   label: 'Browse archive',   icon: '\u2315' },
+      { page: 'upload',   label: 'Upload output',    icon: '\u21E7' },
+      { page: 'outputs',  label: 'Manage outputs',   icon: '\u25A4' },
+      { page: 'requests', label: 'View requests',    icon: '\u2709', badge: true },
+      { page: 'settings', label: 'Account settings', icon: '\u2699' }],
+  },
+  student: {
+    label: 'Student', home: 'search',
+    nav: [{ sec: 'Archive' },
+      { page: 'search',   label: 'Search archive',   icon: '\u2315' },
+      { page: 'settings', label: 'Account settings', icon: '\u2699' }],
+  },
+  crp: {
+    label: 'Center for Research and Publications', home: 'stats',
+    nav: [{ sec: 'Monitoring' },
+      { page: 'stats',    label: 'Analytics dashboard', icon: '\u25A6' },
+      { page: 'agenda',   label: 'Research agenda',     icon: '\u2691' },
+      { page: 'settings', label: 'Account settings',    icon: '\u2699' }],
+  },
+};
+ROLES.faculty = { ...ROLES.student, label: 'Faculty' };
+
+/* ------------------ PAGE MARKUP ------------------ */
+const SECTIONS = {
+
+stats: `<section class="page" id="page-stats">
+  <div class="page-head">
+    <div><h2>Analytics dashboard</h2><p>Repository activity across the archive</p></div>
+    <button class="btn btn-primary btn-sm" onclick="openModal('reportModal')">Generate report</button>
+  </div>
+  <div class="grid-4">
+    <div class="stat"><div class="num" id="sTotal">&mdash;</div><div class="lbl">Archived research outputs</div><div class="delta" id="sTotalD"></div></div>
+    <div class="stat"><div class="num" id="sSearch">&mdash;</div><div class="lbl">Searches this week</div><div class="delta" id="sSearchD"></div></div>
+    <div class="stat"><div class="num" id="sPending">&mdash;</div><div class="lbl">Pending view requests</div><div class="delta warn" id="sPendingD"></div></div>
+    <div class="stat"><div class="num" id="sSem">&mdash;</div><div class="lbl">Uploads this semester</div><div class="delta"></div></div>
+  </div>
+  <div class="grid-2" style="margin-top:16px">
+    <div class="card"><h3>Outputs by program</h3><div class="bars" id="barsBox"></div></div>
+    <div class="card"><h3>Search activity &mdash; last 8 weeks</h3><div id="trendBox"></div></div>
+  </div>
+  <div class="grid-2" style="margin-top:16px">
+    <div class="card"><h3>Most viewed</h3>
+      <table><thead><tr><th>Research output</th><th>Program</th><th style="text-align:right">Views</th></tr></thead>
+      <tbody id="topViewedBody"></tbody></table></div>
+    <div class="card"><h3>Outputs by research agenda</h3>
+      <table><thead><tr><th>Agenda</th><th style="text-align:right">Tagged</th></tr></thead>
+      <tbody id="byAgendaBody"></tbody></table></div>
+  </div>
+</section>`,
+
+search: `<section class="page" id="page-search">
+  <div class="page-head"><div><h2>Search the archive</h2><p>Find published student research across all programs</p></div></div>
+  <div class="ai-search">
+    <h3><span class="spark">&#10022;</span> Intelligent search</h3>
+    <p>Ask in plain language &mdash; the system matches meaning, not just keywords.</p>
+    <div class="row">
+      <input type="text" id="aiQuery" placeholder="e.g. studies about helping farmers with technology"
+             onkeydown="if(event.key==='Enter')runAiSearch()">
+      <button class="btn btn-gold" onclick="runAiSearch()">Search</button>
+    </div>
+  </div>
+  <div class="card"><h3>Traditional search</h3>
+    <div class="searchbar">
+      <input type="text" id="kwQuery" placeholder="Search by title, author, keyword, or scanned text&hellip;" oninput="debouncedSearch()">
+      <select id="fProgram" onchange="renderResults()"><option value="">All programs</option></select>
+      <select id="fYear"    onchange="renderResults()"><option value="">All years</option></select>
+      <select id="fAgenda"  onchange="renderResults()"><option value="">All research agenda</option></select>
+      <button class="btn btn-ghost" onclick="clearFilters()">Clear</button>
+    </div>
+    <div class="results-meta" id="resultsMeta"></div>
+    <div id="results"></div>
+  </div>
+</section>`,
+
+upload: `<section class="page" id="page-upload">
+  <div class="page-head"><div><h2>Upload research output</h2><p>Add a softcopy or scanned manuscript to the archive</p></div></div>
+  <div class="card">
+    <input type="file" id="upFile" accept=".pdf,.docx,.jpg,.jpeg,.png" style="display:none" onchange="fileChosen()">
+    <div class="upload-zone" id="uploadZone" onclick="document.getElementById('upFile').click()">
+      <div class="icon">&#8679;</div>
+      <div class="big" id="uploadZoneTxt">Click to choose a PDF, DOCX, or scanned page</div>
+      <small>Scans are queued for OCR so their text becomes searchable</small>
+    </div>
+    <div class="grid-2" style="margin-top:20px">
+      <div class="field"><label>Research title</label><input type="text" id="upTitle" placeholder="Full thesis title"></div>
+      <div class="field"><label>Authors</label><input type="text" id="upAuthors" placeholder="Reyes, D., Villamor, K.">
+        <div class="hint">Comma separated, in the order printed on the manuscript</div></div>
+      <div class="field"><label>Program</label><select id="upProgram"></select></div>
+      <div class="field"><label>Year completed</label><select id="upYear"></select></div>
+      <div class="field"><label>Research agenda</label><select id="upAgenda"></select></div>
+      <div class="field"><label>Access level</label><select id="upAccess">
+        <option value="public">Public &mdash; abstract and full text</option>
+        <option value="restricted">Restricted &mdash; abstract only, request to view</option></select></div>
+    </div>
+    <div class="field"><label>Abstract</label><textarea rows="4" id="upAbstract" placeholder="Paste the abstract&hellip;"></textarea></div>
+    <div class="field"><label>Keywords</label><input type="text" id="upKeywords" placeholder="Comma-separated keywords"></div>
+    <button class="btn btn-primary" id="upBtn" onclick="submitUpload()">Upload to archive</button>
+  </div>
+</section>`,
+
+outputs: `<section class="page" id="page-outputs">
+  <div class="page-head">
+    <div><h2>Manage research outputs</h2><p>Update details, restrict access, or archive records</p></div>
+    <input type="text" id="outputsFilter" placeholder="Filter by title&hellip;" oninput="debouncedOutputs()"
+           style="padding:9px 13px;border:1px solid var(--line);border-radius:9px;min-width:220px">
+  </div>
+  <div class="card"><table>
+    <thead><tr><th>Title</th><th>Program / Year</th><th>Access</th><th>Actions</th></tr></thead>
+    <tbody id="outputsBody"></tbody></table></div>
+</section>`,
+
+requests: `<section class="page" id="page-requests">
+  <div class="page-head"><div><h2>View requests</h2><p>Approve or decline access to restricted works</p></div></div>
+  <div class="card"><table>
+    <thead><tr><th>Requester</th><th>Research output</th><th>Purpose</th><th>Requested</th><th>Decision</th></tr></thead>
+    <tbody id="requestsBody"></tbody></table></div>
+</section>`,
+
+agenda: `<section class="page" id="page-agenda">
+  <div class="page-head">
+    <div><h2>Research agenda</h2><p id="agendaSub">Institutional research priorities used to classify outputs</p></div>
+    <button class="btn btn-primary btn-sm" id="newAgendaBtn" onclick="openAgendaModal()">+ New agenda tag</button>
+  </div>
+  <div class="card"><table>
+    <thead><tr><th>Agenda</th><th>Description</th><th>Tagged</th><th>Status</th><th class="ag-actions">Actions</th></tr></thead>
+    <tbody id="agendaBody"></tbody></table></div>
+</section>`,
+
+accounts: `<section class="page" id="page-accounts">
+  <div class="page-head">
+    <div><h2 id="accountsTitle">Accounts &amp; roles</h2><p id="accountsSub">Manage users and role assignments</p></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-ghost btn-sm"   id="classListBtn"  onclick="openModal('classListModal')">&#8679; Upload class list</button>
+      <button class="btn btn-primary btn-sm" id="newAccountBtn" onclick="openModal('accountModal')">+ New faculty</button>
+    </div>
+  </div>
+  <div class="card"><table>
+    <thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody id="accountsBody"></tbody></table></div>
+</section>`,
+
+logs: `<section class="page" id="page-logs">
+  <div class="page-head"><div><h2>Activity logs</h2><p>Audit trail of every action in the repository</p></div>
+    <button class="btn btn-ghost btn-sm" onclick="location.href='api/report.php?scope=all'">Export CSV</button></div>
+  <div class="card">
+    <div class="log-filter" id="logFilter">
+      <button class="on" data-f="all"  onclick="filterLogs(this)">All</button>
+      <button data-f="research" onclick="filterLogs(this)">Research</button>
+      <button data-f="access"   onclick="filterLogs(this)">Access</button>
+      <button data-f="account"  onclick="filterLogs(this)">Accounts</button>
+    </div>
+    <div id="logsBody"></div>
+  </div>
+</section>`,
+
+settings: `<section class="page" id="page-settings">
+  <div class="page-head"><div><h2>Account settings</h2><p>Update your sign-in credentials</p></div></div>
+  <div class="card" style="max-width:480px"><h3>Change password</h3>
+    <div class="field"><label>Current password</label><input type="password" id="pwCur"></div>
+    <div class="field"><label>New password</label><input type="password" id="pwNew">
+      <div class="hint">At least 8 characters and one number</div></div>
+    <div class="field"><label>Confirm new password</label><input type="password" id="pwConf"></div>
+    <button class="btn btn-primary" onclick="changePassword()">Save new password</button>
+  </div>
+</section>`
+};
+
+const MODALS = `
+<div class="modal-bg" id="viewerModal"><div class="modal wide">
+  <h3 id="vTitle">&mdash;</h3><div class="viewer-meta" id="vMeta"></div>
+  <div class="viewer-abstract"><b>Abstract</b><span id="vAbstract"></span></div>
+  <div class="viewer-doc"><div class="pdf-ic">DOC</div>
+    <div style="flex:1"><b id="vFile"></b><div style="font-size:12px;color:var(--faint)" id="vPages"></div></div>
+    <button class="btn btn-ghost btn-sm" id="vOpenBtn">Open full text</button></div>
+  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Close</button></div></div></div>
+
+<div class="modal-bg" id="editModal"><div class="modal wide">
+  <h3>Update research information</h3>
+  <input type="hidden" id="edId">
+  <div class="field"><label>Title</label><input type="text" id="edTitle"></div>
+  <div class="field"><label>Authors</label><input type="text" id="edAuthors" placeholder="Comma separated"></div>
+  <div class="grid-2">
+    <div class="field"><label>Year completed</label><input type="number" id="edYear" min="1990" max="2100"></div>
+    <div class="field"><label>Program</label><select id="edProgram"></select></div>
+  </div>
+  <div class="field"><label>Keywords</label><input type="text" id="edKeywords"></div>
+  <div class="field"><label>Research agenda</label><div class="chip-row" id="edAgendaChips"></div></div>
+  <div class="field"><label>Abstract</label><textarea rows="4" id="edAbstract"></textarea></div>
+  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
+  <button class="btn btn-primary" onclick="saveOutput()">Save changes</button></div></div></div>
+
+<div class="modal-bg" id="requestModal"><div class="modal">
+  <h3>Request to view</h3>
+  <p style="color:var(--muted);font-size:13.5px;margin-bottom:14px" id="rqTitle"></p>
+  <input type="hidden" id="rqId">
+  <div class="field"><label>Purpose of the request</label>
+    <textarea rows="3" id="rqPurpose" placeholder="e.g. Related literature for my thesis on&hellip;"></textarea>
+    <div class="hint">The adviser reads this before deciding.</div></div>
+  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
+  <button class="btn btn-primary" onclick="sendRequest()">Send request</button></div></div></div>
+
+<div class="modal-bg" id="agendaModal"><div class="modal">
+  <h3 id="agendaModalTitle">New research agenda tag</h3>
+  <input type="hidden" id="agId">
+  <div class="field"><label>Agenda title</label><input type="text" id="agName" placeholder="e.g. Coastal Resource Management"></div>
+  <div class="field"><label>Description</label><input type="text" id="agDesc" placeholder="What kinds of studies fall under this agenda"></div>
+  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
+  <button class="btn btn-primary" onclick="saveAgenda()">Save</button></div></div></div>
+
+<div class="modal-bg" id="accountModal"><div class="modal">
+  <h3>Create faculty account</h3>
+  <div class="grid-2">
+    <div class="field"><label>Faculty ID number</label><input type="text" id="acIdNo" placeholder="FAC-0123"></div>
+    <div class="field"><label>Program</label><select id="acProgram"></select></div>
+  </div>
+  <div class="field"><label>Full name</label><input type="text" id="acName" placeholder="Surname, First name"></div>
+  <div class="field"><label>Institutional email</label><input type="email" id="acEmail" placeholder="name@hnu.edu.ph"></div>
+  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
+  <button class="btn btn-primary" onclick="createAccount()">Create account</button></div></div></div>
+
+<div class="modal-bg" id="classListModal"><div class="modal">
+  <h3>Upload class list</h3>
+  <div class="field"><label>Section</label><select id="clSection"></select></div>
+  <div class="field"><label>CSV file</label><input type="file" id="clFile" accept=".csv">
+    <div class="hint">Columns: stud_id_no, name, email &mdash; the student number becomes the temporary password</div></div>
+  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
+  <button class="btn btn-primary" onclick="uploadClassList()">Upload</button></div></div></div>
+
+<div class="modal-bg" id="confirmModal"><div class="modal">
+  <h3 id="confirmTitle">Are you sure?</h3>
+  <div class="confirm-body" id="confirmBody"></div>
+  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
+  <button class="btn btn-danger" id="confirmBtn">Confirm</button></div></div></div>
+
+<div class="modal-bg" id="reportModal"><div class="modal">
+  <h3>Generate report</h3>
+  <div class="field"><label>Report scope</label><select id="rpScope">
+    <option value="all">All research outputs</option>
+    <option value="program">Summary by program</option>
+    <option value="agenda">Summary by research agenda</option>
+    <option value="requests">View request history</option></select></div>
+  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
+  <button class="btn btn-primary" onclick="runReport()">Download CSV</button></div></div></div>
+
+<div class="toast" id="toast" role="status">Done</div>`;
+
+/* ------------------ STATE ------------------ */
+let cfg = null;
+let LOOKUPS = { programs: [], agenda: [], years: [], sections: [] };
+let LAST_RESULTS = [], AGENDA_CACHE = [], OUTPUT_CACHE = [], EDIT_AGENDA = new Set();
+
+/* ------------------ INIT ------------------ */
+async function initApp(roleKey) {
+  cfg = ROLES[roleKey] || ROLES.student;
+  const pages = cfg.nav.filter(n => n.page).map(n => n.page);
+  document.getElementById('pages').innerHTML = pages.map(p => SECTIONS[p]).join('') + MODALS;
+
+  document.getElementById('roleName').textContent  = cfg.label;
+  document.getElementById('whoName').textContent   = SESSION.name;
+  document.getElementById('whoRole').textContent   = cfg.label;
+  document.getElementById('avatarTxt').textContent = initials(SESSION.name);
+
+  buildNav();
+  document.querySelectorAll('.modal-bg').forEach(m =>
+    m.addEventListener('click', e => { if (e.target === m) closeModals(); }));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModals(); });
+
+  await loadLookups();
+  showPage(cfg.home);
+  if (pages.includes('requests')) loadRequests();     // fills the sidebar badge
+}
+
+function initials(name) {
+  return String(name || '').replace(/^Prof\.\s*/i, '')
+    .split(/[\s.,]+/).filter(Boolean).slice(0, 2).map(x => x[0]).join('').toUpperCase();
+}
+
+function buildNav() {
+  const nav = document.getElementById('navList');
+  nav.innerHTML = '';
+  cfg.nav.forEach(item => {
+    if (item.sec) {
+      const d = document.createElement('div');
+      d.className = 'nav-sec'; d.textContent = item.sec;
+      nav.appendChild(d); return;
+    }
+    const b = document.createElement('button');
+    b.innerHTML = `<span aria-hidden="true">${item.icon}</span> ${item.label}`;
+    if (item.badge) {
+      const s = document.createElement('span');
+      s.className = 'badge'; s.id = 'reqBadge'; s.style.display = 'none';
+      b.appendChild(s);
+    }
+    b.dataset.page = item.page;
+    b.onclick = () => showPage(item.page);
+    nav.appendChild(b);
+  });
+}
+
+/* Each page fetches its own data the moment it is opened. */
+function showPage(id) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  const el = document.getElementById('page-' + id);
+  if (el) el.classList.add('active');
+  document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('active', b.dataset.page === id));
+  closeSidebar();
+  window.scrollTo({ top: 0 });
+
+  ({
+    stats:    loadStats,
+    search:   renderResults,
+    outputs:  renderOutputs,
+    requests: loadRequests,
+    agenda:   renderAgenda,
+    accounts: loadAccounts,
+    logs:     () => renderLogs('all'),
+  }[id] || (() => {}))();
+}
+function openSidebar()  { document.getElementById('sidebar').classList.add('open');    document.getElementById('scrim').classList.add('on'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('scrim').classList.remove('on'); }
+
+/* ------------------ LOOKUPS ------------------ */
+async function loadLookups() {
+  const d = await API.get('lookups.php');
+  if (!d.ok) return;
+  LOOKUPS = d;
+  const fill = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+
+  const progFilter = d.programs.map(p => `<option value="${esc(p.code)}">${esc(p.code)}</option>`).join('');
+  const progSelect = d.programs.map(p => `<option value="${p.id}">${esc(p.code)} &mdash; ${esc(p.name)}</option>`).join('');
+
+  fill('fProgram', '<option value="">All programs</option>' + progFilter);
+  fill('fYear',    '<option value="">All years</option>' + d.years.map(y => `<option>${y}</option>`).join(''));
+  fill('fAgenda',  '<option value="">All research agenda</option>'
+                   + d.agenda.map(a => `<option value="${esc(a.name)}">${esc(a.name)}</option>`).join(''));
+
+  fill('upProgram', progSelect);
+  fill('edProgram', progSelect);
+  fill('acProgram', progSelect);
+  fill('upAgenda',  d.agenda.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join(''));
+  fill('clSection', d.sections.map(s => `<option value="${s.id}">${esc(s.code)}</option>`).join(''));
+
+  const y = new Date().getFullYear();
+  fill('upYear', Array.from({ length: 7 }, (_, i) => `<option>${y - i}</option>`).join(''));
+}
+
+/* ------------------ DASHBOARD ------------------ */
+async function loadStats() {
+  const d = await API.get('stats.php');
+  if (!d.ok) return;
+  const s = d.stats;
+
+  setText('sTotal',    Number(s.total).toLocaleString());
+  setText('sTotalD',   `\u25B2 ${s.newThisMonth} this month`);
+  setText('sSearch',   s.searchesWeek);
+  setText('sSearchD',  s.searchDelta >= 0
+    ? `\u25B2 ${s.searchDelta}% vs last week`
+    : `\u25BC ${Math.abs(s.searchDelta)}% vs last week`);
+  setText('sPending',  s.pending);
+  setText('sPendingD', s.stalePending ? `${s.stalePending} older than 3 days` : 'none overdue');
+  setText('sSem',      s.semester);
+
+  const max = Math.max(1, ...d.byProgram.map(b => b.value));
+  document.getElementById('barsBox').innerHTML = d.byProgram.map((b, i) => `
+    <div class="bar${i % 2 ? ' alt' : ''}">
+      <span class="val">${b.value}</span>
+      <div class="fill" style="height:${Math.round((b.value / max) * 88) || 2}%"></div>
+      <span>${esc(b.label)}</span></div>`).join('');
+
+  document.getElementById('trendBox').innerHTML = sparkline(d.trend);
+
+  document.getElementById('topViewedBody').innerHTML = d.topViewed.length
+    ? d.topViewed.map(t => `<tr><td>${esc(t.title)}</td><td>${esc(t.program)}</td>
+        <td style="text-align:right"><span class="tag">${t.views}</span></td></tr>`).join('')
+    : rowMsg(3, 'No views recorded yet.');
+
+  document.getElementById('byAgendaBody').innerHTML = d.byAgenda.length
+    ? d.byAgenda.map(a => `<tr><td><span class="tag gold">${esc(a.label)}</span></td>
+        <td style="text-align:right">${a.value}</td></tr>`).join('')
+    : rowMsg(2, 'No agenda tags yet.');
+}
+
+function sparkline(values) {
+  if (!values || values.length < 2)
+    return '<p style="color:var(--muted);font-size:13px">Not enough search activity to chart yet.</p>';
+  const max = Math.max(...values, 1);
+  const w = 460, h = 170, padL = 34, padB = 30, padT = 18;
+  const stepX = (w - padL - 14) / (values.length - 1);
+  const pts = values.map((v, i) => {
+    const x = padL + i * stepX;
+    const y = padT + (h - padT - padB) * (1 - v / max);
+    return `${x.toFixed(0)},${y.toFixed(0)}`;
+  });
+  const dots = pts.map(p => { const [x, y] = p.split(','); return `<circle cx="${x}" cy="${y}" r="3.5"/>`; }).join('');
+  const last = pts[pts.length - 1].split(',');
+  return `<svg class="trend" viewBox="0 0 ${w} ${h}" role="img" aria-label="Weekly search activity">
+    <g stroke="#E9EDE7" stroke-width="1">
+      <line x1="${padL}" y1="20"  x2="${w - 10}" y2="20"/>
+      <line x1="${padL}" y1="60"  x2="${w - 10}" y2="60"/>
+      <line x1="${padL}" y1="100" x2="${w - 10}" y2="100"/>
+      <line x1="${padL}" y1="140" x2="${w - 10}" y2="140"/></g>
+    <polyline fill="none" stroke="#245A44" stroke-width="2.5" stroke-linejoin="round" points="${pts.join(' ')}"/>
+    <g fill="#245A44">${dots}</g>
+    <circle cx="${last[0]}" cy="${last[1]}" r="4.5" fill="#B8912F"/>
+    <text x="${Math.max(0, +last[0] - 12)}" y="${Math.max(14, +last[1] - 12)}"
+          fill="#8F6F1F" font-size="11" font-weight="600">${values[values.length - 1]}</text>
+  </svg>`;
+}
+
+/* ------------------ SEARCH ------------------ */
+let searchTimer;
+function debouncedSearch() { clearTimeout(searchTimer); searchTimer = setTimeout(renderResults, 300); }
+
+function paperRow(p, matchPct) {
+  const rb  = p.restricted ? ' <span class="tag red">Restricted</span>' : '';
+  const act = p.restricted
+    ? `<button class="btn btn-ghost btn-sm" style="margin-top:9px" onclick="openRequest(${p.id})">Request to view</button>` : '';
+  const m   = matchPct ? `<span class="match">${matchPct}% match</span>` : '';
+  const ag  = p.agenda ? `<span class="tag gold">${esc(String(p.agenda).split(',')[0])}</span>` : '';
+  return `<div class="result">
+    <h4><a href="#" onclick="openViewer(${p.id});return false">${esc(p.title)}</a>${m}</h4>
+    <div class="meta"><span>${esc(p.authors || 'Author not listed')}</span><span>&middot;</span>
+      <span>${esc(p.program)} &middot; ${esc(p.year)}</span>${ag}${rb}</div>
+    <p>${p.restricted
+        ? 'Full text is restricted by the adviser. Submit a view request to read the complete manuscript.'
+        : esc(p.abstract || 'No abstract on file.')}</p>${act}</div>`;
+}
+
+async function renderResults() {
+  const meta = document.getElementById('resultsMeta');
+  const box  = document.getElementById('results');
+  if (!meta) return;
+  meta.textContent = 'Searching\u2026';
+  const d = await API.get('search.php', {
+    q:       document.getElementById('kwQuery').value.trim(),
+    program: document.getElementById('fProgram').value,
+    year:    document.getElementById('fYear').value,
+    agenda:  document.getElementById('fAgenda').value,
+  });
+  if (!d.ok) {
+    meta.textContent = '';
+    box.innerHTML = emptyBox('Search unavailable', d.msg || 'Please try again.');
+    return;
+  }
+  LAST_RESULTS = d.results;
+  meta.textContent = d.count ? `${d.count} research output${d.count > 1 ? 's' : ''} found` : '';
+  box.innerHTML = d.count
+    ? d.results.map(p => paperRow(p)).join('')
+    : emptyBox('No matching research outputs',
+               'Try fewer filters, or ask the intelligent search in plain language.');
+}
+function clearFilters() {
+  document.getElementById('kwQuery').value = '';
+  ['fProgram', 'fYear', 'fAgenda'].forEach(id => document.getElementById(id).value = '');
+  renderResults();
+}
+
+/* The Python embedding service is not connected yet. Rather than fake a
+   ranking, this runs the keyword search and says plainly what happened. */
+async function runAiSearch() {
+  const q = document.getElementById('aiQuery').value.trim();
+  if (!q) { toast('Type a question first', 'err'); return; }
+  document.getElementById('kwQuery').value = q;
+  await renderResults();
+  toast('Semantic ranking is not connected yet \u2014 showing keyword results');
+}
+
+/* ------------------ VIEWER ------------------ */
+async function openViewer(id) {
+  const d = await API.get('viewer.php', { id });
+  if (!d.ok) { toast(d.msg || 'Could not open that output', 'err'); return; }
+  const p = d.result;
+
+  setText('vTitle', p.title);
+  document.getElementById('vMeta').innerHTML =
+    `<span class="tag grey">${esc(p.authors || 'Author not listed')}</span>
+     <span class="tag grey">${esc(p.program)} &middot; ${esc(p.year)}</span>
+     ${p.agenda ? `<span class="tag gold">${esc(String(p.agenda).split(',')[0])}</span>` : ''}
+     ${p.restricted ? '<span class="tag red">Restricted</span>' : ''}`;
+  setText('vAbstract', ' ' + (p.abstract || 'No abstract on file.'));
+  setText('vFile',  p.fileName);
+  setText('vPages', [p.pages ? p.pages + ' pages' : null,
+                     p.ocrStatus === 'done' ? 'OCR indexed'
+                     : p.ocrStatus === 'pending' ? 'OCR pending' : null]
+                    .filter(Boolean).join(' \u00B7 ') || 'Manuscript on file');
+
+  const btn = document.getElementById('vOpenBtn');
+  if (p.canOpen) {
+    btn.textContent = 'Open full text';
+    btn.onclick = () => window.open('file.php?id=' + p.id, '_blank');
+  } else {
+    btn.textContent = 'Request to view';
+    btn.onclick = () => { closeModals(); openRequest(p.id); };
+  }
+  openModal('viewerModal');
+}
+
+/* ------------------ VIEW REQUESTS ------------------ */
+function openRequest(id) {
+  const p = LAST_RESULTS.find(x => x.id === id);
+  document.getElementById('rqId').value = id;
+  setText('rqTitle', p ? p.title : '');
+  document.getElementById('rqPurpose').value = '';
+  openModal('requestModal');
+}
+async function sendRequest() {
+  const purpose = document.getElementById('rqPurpose').value.trim();
+  if (!purpose) { toast('State your purpose first', 'err'); return; }
+  const d = await API.post('requests.php', {
+    research_id: +document.getElementById('rqId').value, purpose,
+  });
+  if (d.ok) closeModals();
+  toast(d.msg, d.ok ? undefined : 'err');
+}
+
+async function loadRequests() {
+  const d  = await API.get('requests.php');
+  const tb = document.getElementById('requestsBody');
+  if (!d.ok) { if (tb) tb.innerHTML = rowMsg(5, d.msg || 'Not available'); return; }
+
+  if (tb) tb.innerHTML = d.results.length ? d.results.map(r => {
+    const cell = r.decided
+      ? `<span class="tag ${r.decided === 'Accepted' ? '' : 'red'}">${esc(r.decided)}</span>`
+      : `<div class="req-actions">
+           <button class="btn btn-primary btn-sm" onclick="decide(${r.id},'accepted')">Accept</button>
+           <button class="btn btn-ghost btn-sm"   onclick="decide(${r.id},'rejected')">Reject</button></div>`;
+    return `<tr><td>${esc(r.who)}</td><td>${esc(r.what)}</td><td>${esc(r.why)}</td>
+      <td style="white-space:nowrap;color:var(--faint)">${esc(r.when)}</td><td>${cell}</td></tr>`;
+  }).join('') : rowMsg(5, 'No view requests yet.');
+
+  const badge = document.getElementById('reqBadge');
+  if (badge) {
+    const n = d.results.filter(r => !r.decided).length;
+    badge.textContent = n;
+    badge.style.display = n ? 'grid' : 'none';
+  }
+}
+async function decide(id, decision) {
+  const d = await API.post('requests.php', { request_id: id, decision });
+  toast(d.msg, d.ok ? undefined : 'err');
+  loadRequests();
+}
+
+/* ------------------ MANAGE OUTPUTS ------------------ */
+let outputsTimer;
+function debouncedOutputs() { clearTimeout(outputsTimer); outputsTimer = setTimeout(renderOutputs, 300); }
+
+async function renderOutputs() {
+  const tb = document.getElementById('outputsBody');
+  if (!tb) return;
+  const d = await API.get('outputs.php', { q: document.getElementById('outputsFilter').value.trim() });
+  if (!d.ok) { tb.innerHTML = rowMsg(4, d.msg || 'Not available'); return; }
+  OUTPUT_CACHE = d.results;
+
+  tb.innerHTML = d.results.length ? d.results.map(o => {
+    const access = o.archived   ? '<span class="tag grey">Archived</span>'
+                 : o.restricted ? '<span class="tag red">Restricted</span>'
+                 : '<span class="tag">Public</span>';
+    let actions;
+    if (o.archived) {
+      actions = d.canArchive
+        ? `<button class="btn btn-ghost btn-sm" onclick="outputAction(${o.id},'restore')">Restore</button>`
+        : '&mdash;';
+    } else {
+      actions = `<button class="btn btn-ghost btn-sm" onclick="openEdit(${o.id})">Update info</button>
+        <button class="btn btn-ghost btn-sm" onclick="outputAction(${o.id},'${o.restricted ? 'unrestrict' : 'restrict'}')">${o.restricted ? 'Unrestrict' : 'Restrict'}</button>`;
+      if (d.canArchive)
+        actions += ` <button class="btn btn-ghost btn-sm" onclick="confirmArchive(${o.id})">Archive</button>`;
+    }
+    return `<tr style="${o.archived ? 'opacity:.5' : ''}">
+      <td>${esc(o.title)}</td>
+      <td style="white-space:nowrap">${esc(o.program)} &middot; ${esc(o.year)}</td>
+      <td>${access}</td><td style="white-space:nowrap">${actions}</td></tr>`;
+  }).join('') : rowMsg(4, 'No research outputs to manage yet.');
+}
+
+async function outputAction(id, action) {
+  const d = await API.post('outputs.php', { action, id });
+  toast(d.msg, d.ok ? undefined : 'err');
+  renderOutputs();
+}
+function confirmArchive(id) {
+  const o = OUTPUT_CACHE.find(x => x.id === id);
+  openConfirm('Archive this research output?',
+    `\u201C${o ? o.title : 'This output'}\u201D will be hidden from search results. It can be restored later.`,
+    async () => { closeModals(); await outputAction(id, 'archive'); });
+}
+
+async function openEdit(id) {
+  const d = await API.get('viewer.php', { id });
+  if (!d.ok) { toast(d.msg, 'err'); return; }
+  const p = d.result;
+  document.getElementById('edId').value       = p.id;
+  document.getElementById('edTitle').value    = p.title;
+  document.getElementById('edAuthors').value  = p.authors || '';
+  document.getElementById('edYear').value     = p.year;
+  document.getElementById('edKeywords').value = p.keywords || '';
+  document.getElementById('edAbstract').value = p.abstract || '';
+  document.getElementById('edProgram').value  = p.progId;
+
+  EDIT_AGENDA = new Set(p.agendaIds || []);
+  renderAgendaChips();
+  openModal('editModal');
+}
+function renderAgendaChips() {
+  document.getElementById('edAgendaChips').innerHTML = LOOKUPS.agenda.map(a =>
+    `<button type="button" class="chip${EDIT_AGENDA.has(a.id) ? ' on' : ''}"
+       onclick="toggleAgendaChip(${a.id})">${esc(a.name)}</button>`).join('');
+}
+function toggleAgendaChip(id) {
+  EDIT_AGENDA.has(id) ? EDIT_AGENDA.delete(id) : EDIT_AGENDA.add(id);
+  renderAgendaChips();
+}
+async function saveOutput() {
+  const d = await API.post('outputs.php', {
+    action:     'update',
+    id:         +document.getElementById('edId').value,
+    title:      document.getElementById('edTitle').value.trim(),
+    authors:    document.getElementById('edAuthors').value.trim(),
+    year:       +document.getElementById('edYear').value,
+    prog_id:    +document.getElementById('edProgram').value,
+    keywords:   document.getElementById('edKeywords').value.trim(),
+    abstract:   document.getElementById('edAbstract').value.trim(),
+    agenda_ids: [...EDIT_AGENDA],
+  });
+  if (d.ok) closeModals();
+  toast(d.msg, d.ok ? undefined : 'err');
+  renderOutputs();
+}
+
+/* ------------------ RESEARCH AGENDA ------------------ */
+async function renderAgenda() {
+  const tb = document.getElementById('agendaBody');
+  if (!tb) return;
+  const d = await API.get('agenda.php');
+  if (!d.ok) { tb.innerHTML = rowMsg(5, d.msg || 'Not available'); return; }
+  AGENDA_CACHE = d.results;
+
+  const ro = !d.editable;
+  document.getElementById('newAgendaBtn').style.display = ro ? 'none' : 'inline-flex';
+  setText('agendaSub', ro
+    ? 'Institutional research priorities (view only for your role)'
+    : 'Create, update, or archive outdated research agenda tags');
+
+  tb.innerHTML = d.results.map(t => {
+    const actions = t.active
+      ? `<button class="btn btn-ghost btn-sm" onclick="openAgendaModal(${t.id})">Update</button>
+         <button class="btn btn-ghost btn-sm" onclick="confirmAgendaArchive(${t.id})">Archive</button>`
+      : `<button class="btn btn-ghost btn-sm" onclick="agendaAction('restore',${t.id})">Restore</button>`;
+    return `<tr style="${t.active ? '' : 'opacity:.55'}">
+      <td><span class="tag ${t.active ? 'gold' : 'grey'}">${esc(t.name)}</span></td>
+      <td style="color:var(--muted)">${esc(t.desc)}</td><td>${t.count}</td>
+      <td><span class="tag ${t.active ? '' : 'grey'}">${t.active ? 'Active' : 'Archived'}</span></td>
+      <td class="ag-actions" style="white-space:nowrap;${ro ? 'display:none' : ''}">${actions}</td></tr>`;
+  }).join('');
+  document.querySelectorAll('.ag-actions').forEach(el => el.style.display = ro ? 'none' : '');
+}
+function openAgendaModal(id) {
+  const t = id ? AGENDA_CACHE.find(x => x.id === id) : null;
+  setText('agendaModalTitle', t ? 'Update research agenda tag' : 'New research agenda tag');
+  document.getElementById('agId').value   = t ? t.id : '';
+  document.getElementById('agName').value = t ? t.name : '';
+  document.getElementById('agDesc').value = t ? t.desc : '';
+  openModal('agendaModal');
+}
+async function saveAgenda() {
+  const id = document.getElementById('agId').value;
+  const d  = await API.post('agenda.php', {
+    action: id ? 'update' : 'create',
+    id: id ? +id : undefined,
+    name: document.getElementById('agName').value.trim(),
+    desc: document.getElementById('agDesc').value.trim(),
+  });
+  if (d.ok) { closeModals(); loadLookups(); }
+  toast(d.msg, d.ok ? undefined : 'err');
+  renderAgenda();
+}
+async function agendaAction(action, id) {
+  const d = await API.post('agenda.php', { action, id });
+  toast(d.msg, d.ok ? undefined : 'err');
+  renderAgenda(); loadLookups();
+}
+function confirmAgendaArchive(id) {
+  const t = AGENDA_CACHE.find(x => x.id === id);
+  openConfirm('Archive this research agenda tag?',
+    `\u201C${t ? t.name : 'This tag'}\u201D will no longer be selectable for new uploads. Works already tagged keep it.`,
+    async () => { closeModals(); await agendaAction('archive', id); });
+}
+
+/* ------------------ ACCOUNTS ------------------ */
+const ROLE_LABELS = {
+  librarian: 'Admin', program_head: 'Program Head',
+  class_adviser: 'Class Adviser', technical_adviser: 'Technical Adviser',
+};
+
+async function loadAccounts() {
+  const tb = document.getElementById('accountsBody');
+  if (!tb) return;
+  const d = await API.get('accounts.php');
+  if (!d.ok) { tb.innerHTML = rowMsg(4, d.msg || 'Not available'); return; }
+
+  document.getElementById('newAccountBtn').style.display = d.canCreate ? 'inline-flex' : 'none';
+  document.getElementById('classListBtn').style.display  = d.canImport ? 'inline-flex' : 'none';
+
+  tb.innerHTML = d.results.length ? d.results.map(u => {
+    const isStudent = u.baseRole === 'student';
+    const status = (d.canToggle && isStudent)
+      ? `<label class="switch"><input type="checkbox" ${u.active ? 'checked' : ''}
+           onchange="toggleAccount(${u.id}, this.checked)"><span class="slider"></span></label>`
+      : `<span class="tag ${u.active ? '' : 'grey'}">${u.active ? 'Active' : 'Inactive'}</span>`;
+
+    let actions = '';
+    if (d.canStatus && isStudent && u.studentStatus) {
+      const opts = ['enrolled', 'graduated', 'on_leave', 'dropped'].map(s =>
+        `<option value="${s}" ${u.studentStatus === s ? 'selected' : ''}>${s.replace('_', ' ')}</option>`).join('');
+      actions += `<select style="padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:#fff;font-size:13px"
+                    onchange="setStudentStatus(${u.id}, this.value)">${opts}</select> `;
+    }
+    if (!isStudent) {
+      (d.grantable || []).forEach(rk => {
+        const has = u.roleKeys.includes(rk);
+        actions += `<button class="btn btn-ghost btn-sm"
+          onclick="roleAction(${u.id},'${rk}','${has ? 'revoke' : 'grant'}')">
+          ${has ? 'Revoke' : 'Grant'} ${ROLE_LABELS[rk]}</button> `;
+      });
+    }
+
+    return `<tr><td>${esc(u.name)}<div style="font-size:12px;color:var(--faint)">${esc(u.email)}</div></td>
+      <td>${esc(u.roles)}</td><td>${status}</td>
+      <td style="white-space:nowrap">${actions || '&mdash;'}</td></tr>`;
+  }).join('') : rowMsg(4, 'No accounts to manage yet.');
+}
+
+function roleAction(userId, roleKey, action) {
+  const lbl = ROLE_LABELS[roleKey] || roleKey;
+  const go = async () => {
+    closeModals();
+    const d = await API.post('accounts.php', { action, user_id: userId, role_key: roleKey });
+    toast(d.msg, d.ok ? undefined : 'err');
+    loadAccounts();
+  };
+  if (action === 'revoke')
+    openConfirm(`Revoke ${lbl}?`,
+      'This user immediately loses the permissions of that role. It can be granted again anytime.', go);
+  else go();
+}
+async function toggleAccount(userId, active) {
+  const d = await API.post('accounts.php', { action: 'toggle', user_id: userId, active });
+  toast(d.msg, d.ok ? undefined : 'err');
+}
+async function setStudentStatus(userId, status) {
+  const d = await API.post('accounts.php', { action: 'set_status', user_id: userId, status });
+  toast(d.msg, d.ok ? undefined : 'err');
+}
+async function createAccount() {
+  const d = await API.post('accounts.php', {
+    action:    'create_faculty',
+    fac_id_no: document.getElementById('acIdNo').value.trim(),
+    name:      document.getElementById('acName').value.trim(),
+    email:     document.getElementById('acEmail').value.trim(),
+    prog_id:   +document.getElementById('acProgram').value,
+  });
+  if (d.ok) {
+    closeModals();
+    toast(`Account created \u2014 temporary password: ${d.temp_password}`);
+    loadAccounts();
+  } else toast(d.msg, 'err');
+}
+async function uploadClassList() {
+  const file  = document.getElementById('clFile').files[0];
+  const secId = document.getElementById('clSection').value;
+  if (!file)  { toast('Choose a CSV file first', 'err'); return; }
+  if (!secId) { toast('Choose the section', 'err'); return; }
+  const fd = new FormData();
+  fd.append('csv', file);
+  fd.append('sec_id', secId);
+  const d = await API.form('class_list.php', fd);
+  if (d.ok) closeModals();
+  toast(d.msg, d.ok ? undefined : 'err');
+  if (d.errors && d.errors.length) console.warn('Class list issues:', d.errors);
+  loadAccounts();
+}
+
+/* ------------------ UPLOAD ------------------ */
+function fileChosen() {
+  const f = document.getElementById('upFile').files[0];
+  if (!f) return;
+  setText('uploadZoneTxt', `${f.name} attached \u2713 (${Math.round(f.size / 1024)} KB)`);
+  document.getElementById('uploadZone').style.borderColor = 'var(--green)';
+}
+async function submitUpload() {
+  const file = document.getElementById('upFile').files[0];
+  if (!file) { toast('Attach the manuscript file first', 'err'); return; }
+  const title = document.getElementById('upTitle').value.trim();
+  if (!title) { toast('Research title is required', 'err'); return; }
+
+  const btn = document.getElementById('upBtn');
+  btn.disabled = true; btn.textContent = 'Uploading\u2026';
+
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('title', title);
+  fd.append('authors',       document.getElementById('upAuthors').value.trim());
+  fd.append('prog_id',       document.getElementById('upProgram').value);
+  fd.append('year',          document.getElementById('upYear').value);
+  fd.append('access_status', document.getElementById('upAccess').value);
+  fd.append('abstract',      document.getElementById('upAbstract').value.trim());
+  fd.append('keywords',      document.getElementById('upKeywords').value.trim());
+  fd.append('agenda_ids[]',  document.getElementById('upAgenda').value);
+
+  const d = await API.form('upload.php', fd);
+  btn.disabled = false; btn.textContent = 'Upload to archive';
+  toast(d.msg, d.ok ? undefined : 'err');
+
+  if (d.ok) {
+    ['upTitle', 'upAuthors', 'upAbstract', 'upKeywords'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('upFile').value = '';
+    setText('uploadZoneTxt', 'Click to choose a PDF, DOCX, or scanned page');
+    document.getElementById('uploadZone').style.borderColor = '';
+    loadLookups();
+  }
+}
+
+/* ------------------ ACTIVITY LOGS ------------------ */
+async function renderLogs(filter) {
+  const el = document.getElementById('logsBody');
+  if (!el) return;
+  el.innerHTML = '<p class="loading">Loading\u2026</p>';
+  const d = await API.get('logs.php', { filter });
+  if (!d.ok) { el.innerHTML = `<p style="color:var(--muted)">${esc(d.msg || 'Not available')}</p>`; return; }
+  el.innerHTML = d.results.length ? d.results.map(l =>
+    `<div class="log-item"><span class="log-time">${esc(l.time)}</span>
+     <span class="log-dot ${l.dot}"></span>
+     <span><b>${esc(l.actor)}</b> ${esc(l.text)}</span></div>`).join('')
+    : '<p style="color:var(--muted);font-size:13.5px">No activity recorded for this filter.</p>';
+}
+function filterLogs(btn) {
+  document.querySelectorAll('#logFilter button').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+  renderLogs(btn.dataset.f);
+}
+
+/* ------------------ SETTINGS ------------------ */
+async function changePassword() {
+  const d = await API.post('password.php', {
+    current: document.getElementById('pwCur').value,
+    new:     document.getElementById('pwNew').value,
+    confirm: document.getElementById('pwConf').value,
+  });
+  if (d.ok) {
+    ['pwCur', 'pwNew', 'pwConf'].forEach(id => document.getElementById(id).value = '');
+    document.querySelector('.pw-banner')?.remove();
+  }
+  toast(d.msg, d.ok ? undefined : 'err');
+}
+
+/* ------------------ REPORT ------------------ */
+function runReport() {
+  const scope = document.getElementById('rpScope').value;
+  closeModals();
+  location.href = `api/report.php?scope=${scope}`;
+  toast('Report generated \u2014 downloading');
+}
+
+/* ------------------ SHARED UI ------------------ */
+function setText(id, text) { const el = document.getElementById(id); if (el) el.textContent = text; }
+function rowMsg(cols, msg) { return `<tr><td colspan="${cols}" style="color:var(--muted)">${esc(msg)}</td></tr>`; }
+function emptyBox(title, sub) { return `<div class="empty"><b>${esc(title)}</b>${esc(sub)}</div>`; }
+
+function toast(msg, type) {
+  const t = document.getElementById('toast');
+  if (!t || !msg) return;
+  t.textContent = msg;
+  t.className = 'toast show' + (type === 'err' ? ' err' : '');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('show'), 3400);
+}
+function openModal(id) { const m = document.getElementById(id); if (m) m.classList.add('open'); }
+function closeModals() { document.querySelectorAll('.modal-bg').forEach(m => m.classList.remove('open')); }
+function openConfirm(title, body, onYes) {
+  setText('confirmTitle', title);
+  setText('confirmBody', body);
+  document.getElementById('confirmBtn').onclick = onYes;
+  openModal('confirmModal');
+}
+function esc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}

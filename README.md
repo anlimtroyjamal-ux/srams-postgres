@@ -1,1 +1,195 @@
-# srams-postgres
+# SRAMS — Student Research Archive Management System
+Holy Name University · PHP 8 + **PostgreSQL 14+**
+
+Built on the group's approved ERD. Every table in the diagram is here under the
+same name; additions are marked `[ADDED]` in the schema with the reason, so each
+one can be justified during the defense.
+
+---
+
+## Install
+
+### PostgreSQL
+1. Install PostgreSQL 14 or newer (pgAdmin comes with the Windows installer).
+2. Open **SQL Shell (psql)** or pgAdmin's Query Tool and run:
+
+       \i database/srams_postgres.sql
+
+   Or from a terminal:
+
+       psql -U postgres -f database/srams_postgres.sql
+
+### PHP
+3. Enable the PostgreSQL driver. In `php.ini`, uncomment both lines:
+
+       extension=pdo_pgsql
+       extension=pgsql
+
+   Restart Apache. Confirm with `phpinfo()` that **pdo_pgsql** is listed.
+4. Copy this folder to `C:\xampp\htdocs\srams`
+5. Edit `config/db.php` if your PostgreSQL password is not `postgres`.
+6. Open <http://localhost/srams/> and sign in:
+
+       Email:    admin@hnu.edu.ph
+       Password: Admin12345
+
+   Change it right away from **Account settings**.
+
+Everything after that happens through the interface. The librarian grants
+Program Head, the Program Head creates faculty and grants Class Adviser, and the
+Class Adviser imports students from a CSV. No further SQL by hand.
+
+---
+
+## What changed from the MySQL version
+
+| MySQL | PostgreSQL |
+|---|---|
+| `AUTO_INCREMENT` | `GENERATED ALWAYS AS IDENTITY` |
+| `ENUM('a','b')` inline | real `CREATE TYPE ... AS ENUM` types |
+| table named `user` | `app_user` — `user` is a reserved word |
+| `TINYINT(1)` flags | `BOOLEAN` |
+| `GROUP_CONCAT(...)` | `STRING_AGG(...)` |
+| `LIKE` | `ILIKE` (case-insensitive without a collation trick) |
+| `FULLTEXT KEY` | generated `tsvector` column + GIN index |
+| `lastInsertId()` | `INSERT ... RETURNING id` |
+| `INSERT IGNORE` | `ON CONFLICT DO NOTHING` |
+| `ON UPDATE CURRENT_TIMESTAMP` | a `BEFORE UPDATE` trigger |
+| `DATE_FORMAT(NOW(),'%Y-%m-01')` | `date_trunc('month', NOW())` |
+| `YEARWEEK(d, 3)` | `date_trunc('week', d)` |
+| `NOW() - INTERVAL 7 DAY` | `NOW() - INTERVAL '7 days'` |
+| `SUM(col = 'x')` | `COUNT(*) FILTER (WHERE col = 'x')` |
+| `TIMESTAMP` | `TIMESTAMPTZ` — stores the time zone |
+| IP stored as `VARCHAR(45)` | `INET`, validated by the database |
+
+The PHP structure, the front end, and the ERD are unchanged.
+
+---
+
+## Two things PostgreSQL does better here
+
+**Full-text search understands word stems.** The `search_vector` column is a
+generated `tsvector` weighted so a title match ranks above an abstract match.
+Searching *farming* finds a paper titled *"…for Seaweed Farmers"* — MySQL
+FULLTEXT matches only the literal word. `database/srams_postgres.sql` has the
+ranked query ready at the bottom; swap it into `api/search.php` once the archive
+grows past a few hundred records.
+
+**Semantic search can live in the database.** With the `pgvector` extension,
+the embedding is a real vector column and PostgreSQL computes the cosine
+similarity itself:
+
+    CREATE EXTENSION vector;
+    ALTER TABLE research_embedding ADD COLUMN vec vector(384);
+    CREATE INDEX ON research_embedding USING hnsw (vec vector_cosine_ops);
+
+    SELECT research_id FROM research_embedding ORDER BY vec <=> $1 LIMIT 10;
+
+That single `<=>` operator replaces every line of similarity maths you would
+otherwise write in PHP, and the HNSW index keeps it fast as the archive grows.
+This is a strong answer if the panel asks why PostgreSQL over MySQL.
+
+---
+
+## File map
+
+    database/srams_postgres.sql   full schema + seed data + the first admin
+
+    config/db.php           PDO pgsql connection, upload limits, access window
+    includes/auth.php       session, effectiveRole(), can(), requirePermission(), logActivity()
+    includes/helpers.php    input parsing, access rules, author and agenda syncing
+
+    index.php               sign-in form
+    login_process.php       verifies the password, builds the session
+    logout.php              ends the session
+    dashboard.php           one shell for all six roles
+    file.php                serves a manuscript only after checking access
+
+    api/lookups.php         programs, years, agenda, sections for dropdowns
+    api/search.php          keyword search with filters (searches OCR text too)
+    api/viewer.php          one work + whether this user may open the full text
+    api/upload.php          manuscript upload, validated by real MIME type
+    api/outputs.php         list · update · restrict · archive · restore
+    api/agenda.php          research agenda create · update · archive · restore
+    api/requests.php        submit · list · accept · reject view requests
+    api/accounts.php        grant · revoke · create faculty · toggle · student status
+    api/class_list.php      CSV import of student accounts
+    api/logs.php            activity log feed
+    api/stats.php           dashboard figures
+    api/password.php        change own password
+    api/report.php          CSV export (all · program · agenda · requests)
+
+    assets/style.css        shared stylesheet
+    assets/app.js           front end; every page fetches from /api/
+    uploads/                manuscripts — .htaccess blocks direct access
+
+---
+
+## Walking through all six roles
+
+    Librarian      → grant Program Head to a faculty member
+    Program Head   → create a faculty account, grant Class Adviser
+    Class Adviser  → upload a manuscript, upload a class list, grant Technical Adviser
+    Student        → search, open a public work, request a restricted one
+    Class Adviser  → accept or reject that request
+    CRP            → view the dashboard and the research agenda
+
+## How a role is decided
+
+`app_user.user_role` holds the base role. Class Adviser and Technical Adviser
+are boolean flags on the `faculty` row, which is how the ERD ties both back to
+Faculty. `effectiveRole()` in `includes/auth.php` reads the flag first and falls
+back to the base role.
+
+Rights are not written into PHP. `role_permission` maps a role to permission
+keys, the session caches them at login, and every endpoint calls
+`requirePermission('...')`. Changing what a Program Head may do is one row in
+that table, not a code edit.
+
+---
+
+## Class list CSV
+
+    stud_id_no,name,email
+    2022-00451,Torralba Maria,m.torralba@hnu.edu.ph
+    2022-00452,Cabagnot Jose,j.cabagnot@hnu.edu.ph
+
+The student number becomes the temporary password and `must_change_pw` is set,
+so a banner asks the student to change it on first sign-in.
+
+---
+
+## Points worth raising in the defense
+
+- Passwords use `password_hash()` and `password_verify()`; the login error never
+  reveals whether the email or the password was wrong.
+- Every query is a PDO prepared statement with `EMULATE_PREPARES` off.
+- `session_regenerate_id(true)` on login blocks session fixation.
+- Permissions are data in `role_permission`, not `if` statements.
+- Enum types, `CHECK` constraints, and `INET` mean invalid data is rejected by
+  the database, not only by the application.
+- Uploads are checked with `finfo` against the file's own bytes, not the
+  extension a browser claims.
+- `/uploads` is denied by `.htaccess`. `file.php` is the only route in, and it
+  checks the access level, adviser assignment, and approved request before
+  sending a single byte. A blocked attempt is logged.
+- Advisers see only their own works and their own sections.
+- Approved access expires after 7 days (`ACCESS_DAYS` in `config/db.php`).
+- Nothing is hard-deleted — archiving is a status change, so the audit trail
+  stays whole.
+- Every state change writes to `activity_log` with the actor, entity, and IP.
+
+---
+
+## Not built yet, and honestly labelled in the interface
+
+**Semantic search.** The intelligent search box runs the keyword query and tells
+the user that semantic ranking is not connected. Finish it with pgvector as
+described above, plus a Python service that loads `all-MiniLM-L6-v2` and embeds
+each abstract on upload.
+
+**OCR.** Scanned uploads are saved with `ocr_status = 'pending'`. Add a script
+that runs Tesseract over them and writes the result into `file.ocr_text` —
+`api/search.php` already searches that column.
+
+**Email notifications** when a view request is decided.
