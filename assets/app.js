@@ -111,8 +111,16 @@ stats: `<section class="page" id="page-stats">
     <div class="stat"><div class="num" id="sSem">&mdash;</div><div class="lbl">Uploads this semester</div><div class="delta"></div></div>
   </div>
   <div class="grid-2" style="margin-top:16px">
-    <div class="card"><h3>Outputs by program</h3><div class="bars" id="barsBox"></div></div>
-    <div class="card"><h3>Search activity &mdash; last 8 weeks</h3><div id="trendBox"></div></div>
+    <div class="card"><h3>Outputs by program</h3><div class="bars" id="barsBox"></div>    </div>
+    <div class="card">
+      <div class="field" id="agendaArchiveFilterWrap" style="display:none;max-width:300px;margin-bottom:16px">
+        <label for="agendaArchiveFilter">Filter agendas</label>
+        <select id="agendaArchiveFilter" onchange="renderAgenda()">
+          <option value="all">All agendas</option>
+          <option value="eligible">Eligible to archive (older than 10 years)</option>
+          <option value="archived">Archived agendas</option>
+        </select>
+      </div><h3>Search activity &mdash; last 8 weeks</h3><div id="trendBox"></div></div>
   </div>
   <div class="grid-2" style="margin-top:16px">
     <div class="card"><h3>Most viewed</h3>
@@ -170,6 +178,14 @@ upload: `<section class="page" id="page-upload">
     </div>
     <div class="field"><label>Abstract</label><textarea rows="4" id="upAbstract" placeholder="Paste the abstract&hellip;"></textarea></div>
     <div class="field"><label>Keywords</label><input type="text" id="upKeywords" placeholder="Comma-separated keywords"></div>
+    <div id="uploadQrBox" style="display:none;margin-top:18px;padding:14px;border:1px solid var(--line);border-radius:12px;background:#faf7ef;align-items:center;gap:16px;">
+      <img id="uploadQrImg" src="" alt="QR code containing the research abstract text" onclick="showQrPreview(this.src, document.getElementById('upTitle').value)" style="width:220px;height:220px;object-fit:contain;border-radius:10px;background:white;border:1px solid var(--line);display:none;cursor:zoom-in">
+      <div>
+        <div id="uploadQrTitle" style="font-weight:700;margin-bottom:6px">Offline text QR code</div>
+        <div style="color:var(--muted);font-size:13px;line-height:1.5">Contains only the abstract as plain text, not a website link. Scan offline; click the code to enlarge it.</div>
+        <div id="uploadQrError" style="display:none;color:var(--red);font-size:13px;margin-top:8px"></div>
+      </div>
+    </div>
     <button class="btn btn-primary" id="upBtn" onclick="submitUpload()">Upload to archive</button>
   </div>
 </section>`,
@@ -177,7 +193,8 @@ upload: `<section class="page" id="page-upload">
 outputs: `<section class="page" id="page-outputs">
   <div class="page-head">
     <div><h2>Manage research outputs</h2><p>Update details, restrict access, or archive records</p></div>
-    <input type="text" id="outputsFilter" placeholder="Filter by title&hellip;" oninput="debouncedOutputs()"
+    <input type="search" id="outputsFilter" name="research-title-filter" autocomplete="off"
+           placeholder="Filter by title&hellip;" oninput="debouncedOutputs()"
            style="padding:9px 13px;border:1px solid var(--line);border-radius:9px;min-width:220px">
   </div>
   <div class="card"><table>
@@ -198,7 +215,7 @@ agenda: `<section class="page" id="page-agenda">
     <button class="btn btn-primary btn-sm" id="newAgendaBtn" onclick="openAgendaModal()">+ New agenda tag</button>
   </div>
   <div class="card"><table>
-    <thead><tr><th>Agenda</th><th>Description</th><th>Tagged</th><th>Status</th><th class="ag-actions">Actions</th></tr></thead>
+    <thead><tr><th>Agenda</th><th>Description</th><th>Tagged</th><th>Created</th><th>Status</th><th class="ag-actions">Actions</th></tr></thead>
     <tbody id="agendaBody"></tbody></table></div>
 </section>`,
 
@@ -207,10 +224,18 @@ accounts: `<section class="page" id="page-accounts">
     <div><h2 id="accountsTitle">Accounts &amp; roles</h2><p id="accountsSub">Manage users and role assignments</p></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn btn-ghost btn-sm"   id="classListBtn"  onclick="openModal('classListModal')">&#8679; Upload class list</button>
-      <button class="btn btn-primary btn-sm" id="newAccountBtn" onclick="openModal('accountModal')">+ New faculty</button>
+      <button class="btn btn-ghost btn-sm"   id="facultyStatusBtn" onclick="openFacultyStatusFlow()">Set faculty account status</button>
+      <button class="btn btn-primary btn-sm" id="newAccountBtn" onclick="openAccountModal()">+ New faculty</button>
     </div>
   </div>
-  <div class="card"><table>
+  <div class="card">
+    <div class="field" id="accountProgramFilter" style="display:none;max-width:300px;margin-bottom:16px">
+      <label for="accountProgramSelect">Filter accounts by program</label>
+      <select id="accountProgramSelect" onchange="renderAccounts()">
+        <option value="">All programs</option>
+      </select>
+    </div>
+    <table>
     <thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody id="accountsBody"></tbody></table></div>
 </section>`,
@@ -232,11 +257,20 @@ logs: `<section class="page" id="page-logs">
 settings: `<section class="page" id="page-settings">
   <div class="page-head"><div><h2>Account settings</h2><p>Update your sign-in credentials</p></div></div>
   <div class="card" style="max-width:480px"><h3>Change password</h3>
-    <div class="field"><label>Current password</label><input type="password" id="pwCur"></div>
-    <div class="field"><label>New password</label><input type="password" id="pwNew">
+    <div class="field"><label for="pwCur">Current password</label><input type="password" id="pwCur" autocomplete="current-password"></div>
+    <div class="field"><label for="pwNew">New password</label><input type="password" id="pwNew" autocomplete="new-password">
       <div class="hint">At least 8 characters and one number</div></div>
-    <div class="field"><label>Confirm new password</label><input type="password" id="pwConf"></div>
-    <button class="btn btn-primary" onclick="changePassword()">Save new password</button>
+    <div class="field"><label for="pwConf">Confirm new password</label><input type="password" id="pwConf" autocomplete="new-password"></div>
+    <button class="btn btn-primary" id="pwRequestBtn" onclick="requestPasswordCode()">Send verification code</button>
+    <div id="pwCodeStep" style="display:none;margin-top:20px;padding-top:18px;border-top:1px solid var(--line)">
+      <p id="pwCodeMessage" style="font-size:13px;color:var(--muted);margin-bottom:12px">Enter the 6-digit code sent to your account email. It expires in 10 minutes.</p>
+      <div class="field"><label for="pwCode">Email verification code</label>
+        <input type="text" id="pwCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6-digit code"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary" id="pwConfirmBtn" onclick="confirmPasswordCode()">Confirm code and change password</button>
+        <button class="btn btn-ghost" id="pwResendBtn" onclick="requestPasswordCode()">Send another code</button>
+      </div>
+    </div>
   </div>
 </section>`
 };
@@ -249,6 +283,13 @@ const MODALS = `
     <div style="flex:1"><b id="vFile"></b><div style="font-size:12px;color:var(--faint)" id="vPages"></div></div>
     <button class="btn btn-ghost btn-sm" id="vOpenBtn">Open full text</button></div>
   <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Close</button></div></div></div>
+
+<div class="modal-bg" id="qrPreviewModal" onclick="if(event.target === this) closeModals()"><div class="modal qr-preview-modal">
+  <h3 id="qrPreviewTitle">Scan abstract</h3>
+  <p>Point a QR reader at this enlarged code. It contains only the abstract as plain text, not a website URL.</p>
+  <img id="qrPreviewImg" src="" alt="Enlarged offline abstract QR code">
+  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Close</button></div>
+</div></div>
 
 <div class="modal-bg" id="editModal"><div class="modal wide">
   <h3>Update research information</h3>
@@ -278,8 +319,8 @@ const MODALS = `
 <div class="modal-bg" id="agendaModal"><div class="modal">
   <h3 id="agendaModalTitle">New research agenda tag</h3>
   <input type="hidden" id="agId">
-  <div class="field"><label>Agenda title</label><input type="text" id="agName" placeholder="e.g. Coastal Resource Management"></div>
-  <div class="field"><label>Description</label><input type="text" id="agDesc" placeholder="What kinds of studies fall under this agenda"></div>
+  <div class="field"><label for="agName">Agenda title</label><input type="text" id="agName" maxlength="150" required placeholder="e.g. Coastal Resource Management"></div>
+  <div class="field"><label for="agDesc">Description</label><input type="text" id="agDesc" maxlength="255" placeholder="What kinds of studies fall under this agenda"></div>
   <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
   <button class="btn btn-primary" onclick="saveAgenda()">Save</button></div></div></div>
 
@@ -291,8 +332,32 @@ const MODALS = `
   </div>
   <div class="field"><label>Full name</label><input type="text" id="acName" placeholder="Surname, First name"></div>
   <div class="field"><label>Institutional email</label><input type="email" id="acEmail" placeholder="name@hnu.edu.ph"></div>
+  <div id="accountCreateResult" style="display:none;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:8px">
+    <p id="accountCreateMessage" style="margin:0 0 8px"></p>
+    <strong>Temporary password: <code id="accountTempPassword" style="user-select:all"></code></strong>
+    <p style="font-size:12px;color:var(--muted);margin:8px 0 0">Save this password before closing. The user must change it after signing in.</p>
+  </div>
   <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
   <button class="btn btn-primary" onclick="createAccount()">Create account</button></div></div></div>
+
+<div class="modal-bg" id="facultyStatusModal"><div class="modal">
+  <h3>Set faculty account status</h3>
+  <div class="field"><label for="facultyStatus">Choose a status</label>
+    <select id="facultyStatus" onchange="showFacultyStatusCandidates()">
+      <option value="">Select Active, Inactive, or Retired</option>
+      <option value="active">Active</option>
+      <option value="inactive">Inactive</option>
+      <option value="retired">Retired</option>
+    </select>
+  </div>
+  <div class="field" id="facultyCandidatesField" style="display:none">
+    <label id="facultyCandidatesLabel" for="facultyStatusMember">Select a faculty member</label>
+    <select id="facultyStatusMember" onchange="updateFacultyStatusConfirm()"></select>
+    <div class="hint" id="facultyCandidatesHint"></div>
+  </div>
+  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
+  <button class="btn btn-primary" id="facultyStatusConfirmBtn" onclick="confirmFacultyStatus()" disabled>Confirm Selection</button></div>
+</div></div>
 
 <div class="modal-bg" id="classListModal"><div class="modal">
   <h3>Upload class list</h3>
@@ -330,6 +395,8 @@ async function initApp(roleKey) {
   cfg = ROLES[roleKey] || ROLES.student;
   const pages = cfg.nav.filter(n => n.page).map(n => n.page);
   document.getElementById('pages').innerHTML = pages.map(p => SECTIONS[p]).join('') + MODALS;
+  const outputsFilter = document.getElementById('outputsFilter');
+  if (outputsFilter) outputsFilter.value = '';
 
   document.getElementById('roleName').textContent  = cfg.label;
   document.getElementById('whoName').textContent   = SESSION.name;
@@ -412,7 +479,13 @@ async function loadLookups() {
 
   fill('upProgram', progSelect);
   fill('edProgram', progSelect);
-  fill('acProgram', progSelect);
+  const accountPrograms = SESSION.baseRole === 'program_head'
+    ? d.programs.filter(p => Number(p.id) === Number(SESSION.progId))
+    : d.programs;
+  fill('acProgram', accountPrograms.map(p =>
+    `<option value="${p.id}">${esc(p.code)} &mdash; ${esc(p.name)}</option>`
+  ).join(''));
+  document.getElementById('acProgram').disabled = SESSION.baseRole === 'program_head';
   fill('upAgenda',  d.agenda.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join(''));
   fill('clSection', d.sections.map(s => `<option value="${s.id}">${esc(s.code)}</option>`).join(''));
 
@@ -493,13 +566,75 @@ function paperRow(p, matchPct) {
     ? `<button class="btn btn-ghost btn-sm" style="margin-top:9px" onclick="openRequest(${p.id})">Request to view</button>` : '';
   const m   = matchPct ? `<span class="match">${matchPct}% match</span>` : '';
   const ag  = p.agenda ? `<span class="tag gold">${esc(String(p.agenda).split(',')[0])}</span>` : '';
+  const abstract = p.abstract || 'No abstract on file.';
+  const abstractText = p.restricted
+    ? 'Full text is restricted by the adviser. Submit a view request to read the complete manuscript.'
+    : abstract;
+  const fullAbstractLink = !p.restricted && abstract.length > 240
+    ? `<a class="result-abstract-link" href="#" onclick="openViewer(${p.id});return false">Read full abstract</a>` : '';
   return `<div class="result">
     <h4><a href="#" onclick="openViewer(${p.id});return false">${esc(p.title)}</a>${m}</h4>
     <div class="meta"><span>${esc(p.authors || 'Author not listed')}</span><span>&middot;</span>
       <span>${esc(p.program)} &middot; ${esc(p.year)}</span>${ag}${rb}</div>
-    <p>${p.restricted
-        ? 'Full text is restricted by the adviser. Submit a view request to read the complete manuscript.'
-        : esc(p.abstract || 'No abstract on file.')}</p>${act}</div>`;
+    <p class="result-abstract">${esc(abstractText)}</p>${fullAbstractLink}${act}</div>`;
+}
+
+function plainTextQrDataUrl(title, text, cellSize, margin) {
+  const content = formatResearchAbstractQrPayload(title, text);
+  if (qrcode.stringToBytes(content).length > 2953) {
+    throw new Error('This abstract document is too long for one QR code (maximum 2,953 UTF-8 bytes).');
+  }
+  const qr = qrcode(0, 'L');
+  qr.addData(content, 'Byte');
+  qr.make();
+  return qr.createDataURL(cellSize, margin);
+}
+
+function renderResultQrs() {
+  const images = document.querySelectorAll('.result-qr img[data-qr-id]');
+  const render = img => {
+    const result = LAST_RESULTS.find(p => String(p.id) === img.dataset.qrId);
+    if (!result) return;
+    try {
+      img.src = plainTextQrDataUrl(result.title, result.abstract, 5, 4);
+    } catch (error) {
+      img.style.display = 'none';
+      img.nextElementSibling.textContent = qrErrorMessage(error);
+    }
+  };
+  if (typeof IntersectionObserver === 'undefined') {
+    images.forEach(render);
+    return;
+  }
+  const observer = new IntersectionObserver((entries, currentObserver) => {
+    entries.filter(entry => entry.isIntersecting).forEach(entry => {
+      render(entry.target);
+      currentObserver.unobserve(entry.target);
+    });
+  });
+  images.forEach(img => observer.observe(img));
+}
+
+function showQrPreview(dataUrl, title) {
+  if (!dataUrl) return;
+  document.getElementById('qrPreviewTitle').textContent =
+    title ? `Scan abstract: ${title}` : 'Scan abstract text';
+  document.getElementById('qrPreviewImg').src = dataUrl;
+  openModal('qrPreviewModal');
+}
+
+function openResultQr(id) {
+  const result = LAST_RESULTS.find(p => p.id === id);
+  if (!result) return;
+  try {
+    showQrPreview(plainTextQrDataUrl(result.title, result.abstract, 5, 4), result.title);
+  } catch (error) {
+    toast(qrErrorMessage(error), 'err');
+  }
+}
+
+function qrErrorMessage(error) {
+  return error && error.message ? error.message : String(error);
 }
 
 async function renderResults() {
@@ -521,9 +656,23 @@ async function renderResults() {
   LAST_RESULTS = d.results;
   meta.textContent = d.count ? `${d.count} research output${d.count > 1 ? 's' : ''} found` : '';
   box.innerHTML = d.count
-    ? d.results.map(p => paperRow(p)).join('')
+    ? d.results.map(p => {
+        const qrHtml = p.abstract ? `<div class="result-qr">
+          <button type="button" class="result-qr-button" onclick="openResultQr(${p.id})" aria-label="Enlarge QR code for ${esc(p.title)}">
+            <img data-qr-id="${p.id}" alt="Offline text QR code for ${esc(p.title)}">
+          </button>
+          <span class="result-qr-hint">Tap to enlarge</span>
+          <span role="status"></span>
+        </div>` : '';
+        return `
+          <div class="result-item" style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;">
+            <div style="flex:1">${paperRow(p)}</div>
+            ${qrHtml ? `<div style="padding-top:6px;">${qrHtml}</div>` : ''}
+          </div>`;
+      }).join('')
     : emptyBox('No matching research outputs',
                'Try fewer filters, or ask the intelligent search in plain language.');
+  renderResultQrs();
 }
 function clearFilters() {
   document.getElementById('kwQuery').value = '';
@@ -568,6 +717,7 @@ async function openViewer(id) {
     btn.textContent = 'Request to view';
     btn.onclick = () => { closeModals(); openRequest(p.id); };
   }
+
   openModal('viewerModal');
 }
 
@@ -613,7 +763,7 @@ async function loadRequests() {
 }
 async function decide(id, decision) {
   const d = await API.post('requests.php', { request_id: id, decision });
-  toast(d.msg, d.ok ? undefined : 'err');
+  toast(d.msg, d.ok && d.emailSent !== false ? undefined : 'err');
   loadRequests();
 }
 
@@ -709,27 +859,47 @@ async function renderAgenda() {
   const tb = document.getElementById('agendaBody');
   if (!tb) return;
   const d = await API.get('agenda.php');
-  if (!d.ok) { tb.innerHTML = rowMsg(5, d.msg || 'Not available'); return; }
+  if (!d.ok) { tb.innerHTML = rowMsg(6, d.msg || 'Not available'); return; }
   AGENDA_CACHE = d.results;
 
-  const ro = !d.editable;
-  document.getElementById('newAgendaBtn').style.display = ro ? 'none' : 'inline-flex';
-  setText('agendaSub', ro
-    ? 'Institutional research priorities (view only for your role)'
-    : 'Create, update, or archive outdated research agenda tags');
+  document.getElementById('newAgendaBtn').style.display = d.editable ? 'inline-flex' : 'none';
+  document.getElementById('agendaArchiveFilterWrap').style.display = d.canArchive ? 'block' : 'none';
+  setText('agendaSub', d.editable
+    ? 'Create and update research agendas. Agendas can be archived after 10 years.'
+    : 'Institutional research priorities (view only for your role)');
 
-  tb.innerHTML = d.results.map(t => {
-    const actions = t.active
-      ? `<button class="btn btn-ghost btn-sm" onclick="openAgendaModal(${t.id})">Update</button>
-         <button class="btn btn-ghost btn-sm" onclick="confirmAgendaArchive(${t.id})">Archive</button>`
-      : `<button class="btn btn-ghost btn-sm" onclick="agendaAction('restore',${t.id})">Restore</button>`;
+  const filter = document.getElementById('agendaArchiveFilter').value;
+  const displayed = d.results.filter(t => {
+    if (filter === 'eligible') return t.active && t.archiveEligible;
+    if (filter === 'archived') return !t.active;
+    return true;
+  });
+  tb.innerHTML = displayed.length ? displayed.map(t => {
+    const actions = [
+      t.active && d.editable
+        ? `<button class="btn btn-ghost btn-sm" onclick="openAgendaModal(${t.id})">Update</button>`
+        : '',
+      t.active && d.canArchive && t.archiveEligible
+        ? `<button class="btn btn-ghost btn-sm" onclick="confirmAgendaArchive(${t.id})">Archive</button>`
+        : '',
+      !t.active && d.canArchive
+        ? `<button class="btn btn-ghost btn-sm" onclick="agendaAction('restore',${t.id})">Restore</button>`
+        : '',
+      t.active && d.canArchive && !t.archiveEligible
+        ? '<span class="hint">Archive available after 10 years</span>'
+        : '',
+    ].filter(Boolean).join(' ');
+    const created = t.createdAt
+      ? new Date(t.createdAt).toLocaleDateString()
+      : 'Unknown';
     return `<tr style="${t.active ? '' : 'opacity:.55'}">
       <td><span class="tag ${t.active ? 'gold' : 'grey'}">${esc(t.name)}</span></td>
-      <td style="color:var(--muted)">${esc(t.desc)}</td><td>${t.count}</td>
+      <td style="color:var(--muted)">${esc(t.desc)}</td><td>${t.count}</td><td>${esc(created)}</td>
       <td><span class="tag ${t.active ? '' : 'grey'}">${t.active ? 'Active' : 'Archived'}</span></td>
-      <td class="ag-actions" style="white-space:nowrap;${ro ? 'display:none' : ''}">${actions}</td></tr>`;
-  }).join('');
-  document.querySelectorAll('.ag-actions').forEach(el => el.style.display = ro ? 'none' : '');
+      <td class="ag-actions" style="white-space:nowrap">${actions || '&mdash;'}</td></tr>`;
+  }).join('') : rowMsg(6, filter === 'eligible'
+    ? 'No research agendas older than 10 years are eligible to archive.'
+    : filter === 'archived' ? 'No archived research agendas.' : 'No research agendas have been created yet.');
 }
 function openAgendaModal(id) {
   const t = id ? AGENDA_CACHE.find(x => x.id === id) : null;
@@ -741,10 +911,16 @@ function openAgendaModal(id) {
 }
 async function saveAgenda() {
   const id = document.getElementById('agId').value;
+  const name = document.getElementById('agName').value.trim();
+  if (!name) {
+    toast('Enter a research agenda title', 'err');
+    document.getElementById('agName').focus();
+    return;
+  }
   const d  = await API.post('agenda.php', {
     action: id ? 'update' : 'create',
     id: id ? +id : undefined,
-    name: document.getElementById('agName').value.trim(),
+    name,
     desc: document.getElementById('agDesc').value.trim(),
   });
   if (d.ok) { closeModals(); loadLookups(); }
@@ -764,6 +940,8 @@ function confirmAgendaArchive(id) {
 }
 
 /* ------------------ ACCOUNTS ------------------ */
+let ACCOUNTS_CACHE = [];
+let ACCOUNT_PERMISSIONS = {};
 const ROLE_LABELS = {
   librarian: 'Admin', program_head: 'Program Head',
   class_adviser: 'Class Adviser', technical_adviser: 'Technical Adviser',
@@ -777,13 +955,48 @@ async function loadAccounts() {
 
   document.getElementById('newAccountBtn').style.display = d.canCreate ? 'inline-flex' : 'none';
   document.getElementById('classListBtn').style.display  = d.canImport ? 'inline-flex' : 'none';
+  document.getElementById('facultyStatusBtn').style.display = d.canFacultyStatus ? 'inline-flex' : 'none';
+  ACCOUNTS_CACHE = d.results;
+  ACCOUNT_PERMISSIONS = d;
+  if (d.isProgramHead) {
+    const program = LOOKUPS.programs.find(p => Number(p.id) === Number(d.programId));
+    setText('accountsTitle', 'Faculty & advisers');
+    setText('accountsSub', program
+      ? `Manage faculty and adviser accounts for ${program.code} — ${program.name}`
+      : 'Your account does not have a program assigned.');
+  }
+  const programFilter = document.getElementById('accountProgramFilter');
+  const programSelect = document.getElementById('accountProgramSelect');
+  programFilter.style.display = d.canFilterProgram ? 'block' : 'none';
+  if (d.canFilterProgram) {
+    const selected = programSelect.value;
+    programSelect.innerHTML = '<option value="">All programs</option>' +
+      LOOKUPS.programs.map(p =>
+        `<option value="${p.id}">${esc(p.code)} &mdash; ${esc(p.name)}</option>`
+      ).join('') +
+      '<option value="__none__">No program / University-wide</option>';
+    programSelect.value = selected;
+  }
+  renderAccounts();
+}
 
-  tb.innerHTML = d.results.length ? d.results.map(u => {
+function renderAccounts() {
+  const tb = document.getElementById('accountsBody');
+  if (!tb) return;
+  const d = ACCOUNT_PERMISSIONS;
+  const selectedProgram = document.getElementById('accountProgramSelect')?.value || '';
+  const results = selectedProgram
+    ? ACCOUNTS_CACHE.filter(u => selectedProgram === '__none__'
+        ? u.programId === null
+        : String(u.programId) === selectedProgram)
+    : ACCOUNTS_CACHE;
+
+  tb.innerHTML = results.length ? results.map(u => {
     const isStudent = u.baseRole === 'student';
     const status = (d.canToggle && isStudent)
       ? `<label class="switch"><input type="checkbox" ${u.active ? 'checked' : ''}
            onchange="toggleAccount(${u.id}, this.checked)"><span class="slider"></span></label>`
-      : `<span class="tag ${u.active ? '' : 'grey'}">${u.active ? 'Active' : 'Inactive'}</span>`;
+      : `<span class="tag ${u.accountStatus === 'active' ? '' : 'grey'}">${esc((u.accountStatus || (u.active ? 'active' : 'inactive')).replace(/_/g, ' '))}</span>`;
 
     let actions = '';
     if (d.canStatus && isStudent && u.studentStatus) {
@@ -804,7 +1017,65 @@ async function loadAccounts() {
     return `<tr><td>${esc(u.name)}<div style="font-size:12px;color:var(--faint)">${esc(u.email)}</div></td>
       <td>${esc(u.roles)}</td><td>${status}</td>
       <td style="white-space:nowrap">${actions || '&mdash;'}</td></tr>`;
-  }).join('') : rowMsg(4, 'No accounts to manage yet.');
+  }).join('') : rowMsg(4, selectedProgram
+    ? 'No accounts found for this program.'
+    : 'No accounts to manage yet.');
+}
+
+function openFacultyStatusFlow() {
+  document.getElementById('facultyStatus').value = '';
+  document.getElementById('facultyCandidatesField').style.display = 'none';
+  document.getElementById('facultyStatusMember').innerHTML = '';
+  document.getElementById('facultyStatusConfirmBtn').disabled = true;
+  openModal('facultyStatusModal');
+}
+
+function showFacultyStatusCandidates() {
+  const status = document.getElementById('facultyStatus').value;
+  const field = document.getElementById('facultyCandidatesField');
+  const memberSelect = document.getElementById('facultyStatusMember');
+  const label = document.getElementById('facultyCandidatesLabel');
+  const hint = document.getElementById('facultyCandidatesHint');
+  const confirm = document.getElementById('facultyStatusConfirmBtn');
+  confirm.disabled = true;
+  memberSelect.innerHTML = '';
+  if (!status) {
+    field.style.display = 'none';
+    return;
+  }
+
+  const eligibleStatuses = status === 'active' ? ['inactive', 'retired'] : ['active'];
+  const eligible = ACCOUNTS_CACHE.filter(u =>
+    u.isFaculty && eligibleStatuses.includes(u.accountStatus)
+  );
+  const unique = [...new Map(eligible.map(u => [u.id, u])).values()];
+  label.textContent = status === 'active'
+    ? 'Select an inactive or retired faculty member'
+    : 'Select an active faculty member';
+  memberSelect.innerHTML = '<option value="">Select a faculty member</option>' +
+    unique.map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.accountStatus)})</option>`).join('');
+  hint.textContent = unique.length
+    ? `${unique.length} eligible faculty member${unique.length === 1 ? '' : 's'} found.`
+    : 'No faculty members are currently eligible for this status.';
+  field.style.display = 'block';
+}
+
+function updateFacultyStatusConfirm() {
+  document.getElementById('facultyStatusConfirmBtn').disabled =
+    !document.getElementById('facultyStatusMember').value;
+}
+
+async function confirmFacultyStatus() {
+  const userId = Number(document.getElementById('facultyStatusMember').value);
+  const status = document.getElementById('facultyStatus').value;
+  if (!userId || !status) return;
+  const d = await API.post('accounts.php', { action: 'set_status', user_id: userId, status });
+  toast(d.msg, d.ok && d.emailSent !== false ? undefined : 'err');
+  if (d.ok) {
+    closeModals();
+  }
+  await loadAccounts();
+  if (!d.ok) showFacultyStatusCandidates();
 }
 
 function roleAction(userId, roleKey, action) {
@@ -812,7 +1083,7 @@ function roleAction(userId, roleKey, action) {
   const go = async () => {
     closeModals();
     const d = await API.post('accounts.php', { action, user_id: userId, role_key: roleKey });
-    toast(d.msg, d.ok ? undefined : 'err');
+    toast(d.msg, d.ok && d.emailSent !== false ? undefined : 'err');
     loadAccounts();
   };
   if (action === 'revoke')
@@ -822,11 +1093,11 @@ function roleAction(userId, roleKey, action) {
 }
 async function toggleAccount(userId, active) {
   const d = await API.post('accounts.php', { action: 'toggle', user_id: userId, active });
-  toast(d.msg, d.ok ? undefined : 'err');
+  toast(d.msg, d.ok && d.emailSent !== false ? undefined : 'err');
 }
 async function setStudentStatus(userId, status) {
   const d = await API.post('accounts.php', { action: 'set_status', user_id: userId, status });
-  toast(d.msg, d.ok ? undefined : 'err');
+  toast(d.msg, d.ok && d.emailSent !== false ? undefined : 'err');
 }
 async function createAccount() {
   const d = await API.post('accounts.php', {
@@ -837,10 +1108,23 @@ async function createAccount() {
     prog_id:   +document.getElementById('acProgram').value,
   });
   if (d.ok) {
-    closeModals();
-    toast(`Account created \u2014 temporary password: ${d.temp_password}`);
+    if (d.emailSent) {
+      closeModals();
+      toast(d.msg);
+    } else {
+      document.getElementById('accountCreateResult').style.display = 'block';
+      setText('accountCreateMessage', d.msg);
+      setText('accountTempPassword', d.temp_password);
+      toast(d.msg, 'err');
+    }
     loadAccounts();
   } else toast(d.msg, 'err');
+}
+function openAccountModal() {
+  document.getElementById('accountCreateResult').style.display = 'none';
+  setText('accountCreateMessage', '');
+  setText('accountTempPassword', '');
+  openModal('accountModal');
 }
 async function uploadClassList() {
   const file  = document.getElementById('clFile').files[0];
@@ -852,7 +1136,7 @@ async function uploadClassList() {
   fd.append('sec_id', secId);
   const d = await API.form('class_list.php', fd);
   if (d.ok) closeModals();
-  toast(d.msg, d.ok ? undefined : 'err');
+  toast(d.msg, d.ok && !d.emailFailures ? undefined : 'err');
   if (d.errors && d.errors.length) console.warn('Class list issues:', d.errors);
   loadAccounts();
 }
@@ -889,6 +1173,30 @@ async function submitUpload() {
   toast(d.msg, d.ok ? undefined : 'err');
 
   if (d.ok) {
+    const qrBox = document.getElementById('uploadQrBox');
+    const qrImg = document.getElementById('uploadQrImg');
+    const qrError = document.getElementById('uploadQrError');
+    try {
+      qrImg.src = plainTextQrDataUrl(
+        title,
+        document.getElementById('upAbstract').value,
+        5,
+        3
+      );
+      qrImg.style.display = 'block';
+      qrBox.style.display = 'flex';
+      qrError.style.display = 'none';
+      qrError.textContent = '';
+      document.getElementById('uploadQrTitle').textContent = 'Offline text QR code';
+    } catch (error) {
+      qrImg.src = '';
+      qrImg.style.display = 'none';
+      qrBox.style.display = 'flex';
+      qrError.style.display = 'block';
+      qrError.textContent = qrErrorMessage(error);
+      document.getElementById('uploadQrTitle').textContent = 'QR code unavailable';
+    }
+
     ['upTitle', 'upAuthors', 'upAbstract', 'upKeywords'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('upFile').value = '';
     setText('uploadZoneTxt', 'Click to choose a PDF, DOCX, or scanned page');
@@ -917,17 +1225,48 @@ function filterLogs(btn) {
 }
 
 /* ------------------ SETTINGS ------------------ */
-async function changePassword() {
-  const d = await API.post('password.php', {
-    current: document.getElementById('pwCur').value,
-    new:     document.getElementById('pwNew').value,
-    confirm: document.getElementById('pwConf').value,
-  });
+async function requestPasswordCode() {
+  const btn = document.getElementById('pwRequestBtn');
+  const resendBtn = document.getElementById('pwResendBtn');
+  btn.disabled = true;
+  if (resendBtn) resendBtn.disabled = true;
+  let d;
+  try {
+    d = await API.post('password.php', {
+      action:  'request_code',
+      current: document.getElementById('pwCur').value,
+      new:     document.getElementById('pwNew').value,
+      confirm: document.getElementById('pwConf').value,
+    });
+  } finally {
+    btn.disabled = false;
+    if (resendBtn) resendBtn.disabled = false;
+  }
   if (d.ok) {
-    ['pwCur', 'pwNew', 'pwConf'].forEach(id => document.getElementById(id).value = '');
-    document.querySelector('.pw-banner')?.remove();
+    document.getElementById('pwCodeStep').style.display = 'block';
+    document.getElementById('pwCode').focus();
   }
   toast(d.msg, d.ok ? undefined : 'err');
+}
+
+async function confirmPasswordCode() {
+  const btn = document.getElementById('pwConfirmBtn');
+  btn.disabled = true;
+  let d;
+  try {
+    d = await API.post('password.php', {
+      action: 'confirm_code',
+      code: document.getElementById('pwCode').value.trim(),
+    });
+  } finally {
+    btn.disabled = false;
+  }
+  if (d.ok) {
+    ['pwCur', 'pwNew', 'pwConf', 'pwCode'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('pwCodeStep').style.display = 'none';
+    document.querySelector('.pw-banner')?.remove();
+  }
+  toast(d.msg, d.ok && d.emailSent !== false ? undefined : 'err');
 }
 
 /* ------------------ REPORT ------------------ */

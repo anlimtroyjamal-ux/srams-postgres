@@ -37,6 +37,7 @@ function isAdviserOf(PDO $pdo, int $researchId): bool {
 
 /** Does this user hold an approved, unexpired request for the work? */
 function hasApprovedAccess(PDO $pdo, int $researchId): bool {
+    if (empty($_SESSION['user_id'])) return false;
     $stmt = $pdo->prepare(
         "SELECT 1 FROM request
          WHERE research_id = ? AND sender_id = ? AND req_status = 'accepted'
@@ -86,6 +87,32 @@ function timeAgo(string $ts): string {
     $s = time() - strtotime($ts);
     if ($s < 120)   return 'just now';
     if ($s < 3600)  return floor($s / 60) . ' minutes ago';
-    if ($s < 86400) return floor($s / 3600) . ' hours ago';
+    if ($s < 86400)  return floor($s / 3600) . ' hours ago';
     return floor($s / 86400) . ' days ago';
+}
+
+/** Send a plain-text email through the server's configured PHP mail transport. */
+function sendMailMessage(string $to, string $subject, string $message): bool {
+    $to = trim($to);
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
+        return false;
+    }
+
+    $headers = [
+        'MIME-Version: 1.0',
+        'Content-type: text/plain; charset=UTF-8',
+        'From: ' . MAIL_FROM_NAME . ' <' . MAIL_FROM . '>',
+        'Reply-To: ' . MAIL_FROM,
+    ];
+
+    $subjectHeader = '=?UTF-8?B?' . base64_encode($subject) . '?=';
+    return @mail($to, $subjectHeader, $message, implode("\r\n", $headers));
+}
+
+/** Send a notification to the email address belonging to an application user. */
+function notifyUser(PDO $pdo, int $userId, string $subject, string $message): bool {
+    $stmt = $pdo->prepare("SELECT email FROM app_user WHERE user_id = ?");
+    $stmt->execute([$userId]);
+    $email = $stmt->fetchColumn();
+    return is_string($email) && sendMailMessage($email, $subject, $message);
 }

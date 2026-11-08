@@ -39,6 +39,40 @@ Everything after that happens through the interface. The librarian grants
 Program Head, the Program Head creates faculty and grants Class Adviser, and the
 Class Adviser imports students from a CSV. No further SQL by hand.
 
+### Email notifications and password verification
+
+Configure the PHP server's mail transport before relying on notifications.
+`sendMailMessage()` uses PHP `mail()` and `MAIL_FROM` in `config/db.php`; on a
+local Windows/XAMPP setup, configure PHP to use an SMTP relay or local mail
+server, then restart Apache. The application reports when delivery fails and
+does not claim that a message was sent.
+
+On an existing database, apply the password verification challenge table once:
+
+    psql -U postgres -d srams_db -f database/migrations/20261107_password_change_challenge.sql
+
+To enable Librarian agenda creation, updates, and archival in an existing database,
+apply the agenda permission migration and sign out and back in:
+
+    psql -U postgres -d srams_db -f database/migrations/20261107_librarian_agenda_permissions.sql
+
+Faculty creation emails the new account's randomly generated temporary password.
+Password changes email a one-time 6-digit code, valid for 10 minutes and limited
+to five attempts. Role/status changes and access-request decisions also notify
+the affected user.
+
+### Scanning research QR codes
+
+Research QR codes contain only the abstract as plain text,
+rather than a vNote wrapper or web link, so scanning does not require internet
+access or send the phone to a browser URL. A generic QR reader can display the
+text directly; the built-in camera behavior varies by phone. Codes are generated
+locally in the browser. Run `npm install` and
+`npm run vendor:qr` after checkout to install and copy the local QR generator
+library into `assets/`. A single standard QR code can hold up to 2,953 UTF-8
+bytes; longer abstracts are reported as too
+large rather than being silently truncated.
+
 ---
 
 ## What changed from the MySQL version

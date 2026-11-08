@@ -1,5 +1,5 @@
 <?php
-/* GET  /api/agenda.php                          → research agenda tags
+/* GET  /api/agenda.php  → research agenda tags
    POST /api/agenda.php action=create|update|archive|restore */
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
@@ -9,24 +9,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     if (!can('view_agenda') && !can('manage_agenda')) {
         jsonResponse(['ok'=>false,'msg'=>'Your role does not have this permission'], 403);
     }
+
     $rows = $pdo->query(
         "SELECT ra.agenda_id, ra.agenda_title, ra.agenda_desc, ra.agenda_status::text AS agenda_status,
-                COUNT(rt.research_id) AS tagged
+                ra.upload_date,
+                COUNT(rt.research_id) AS tagged,
+                COALESCE(ra.upload_date <= NOW() - INTERVAL '10 years', FALSE) AS archive_eligible
          FROM research_agenda ra
          LEFT JOIN research_agenda_tag rt ON rt.agenda_id = ra.agenda_id
-         GROUP BY ra.agenda_id, ra.agenda_title, ra.agenda_desc, ra.agenda_status
+         GROUP BY ra.agenda_id, ra.agenda_title, ra.agenda_desc, ra.agenda_status, ra.upload_date
          ORDER BY (ra.agenda_status='active') DESC, ra.agenda_title"
     )->fetchAll();
 
     jsonResponse([
         'ok'       => true,
         'editable' => can('manage_agenda'),
+        'canArchive' => can('archive_agenda'),
         'results'  => array_map(fn($r) => [
             'id'     => (int) $r['agenda_id'],
             'name'   => $r['agenda_title'],
             'desc'   => $r['agenda_desc'] ?? '',
             'count'  => (int) $r['tagged'],
             'active' => $r['agenda_status'] === 'active',
+            'createdAt' => $r['upload_date'],
+            'archiveEligible' => filter_var($r['archive_eligible'], FILTER_VALIDATE_BOOLEAN),
         ], $rows),
     ]);
 }
@@ -40,39 +46,93 @@ switch ($action) {
 case 'create':
     requirePermission('manage_agenda');
     required($in, ['name']);
+    $name = trim((string) $in['name']);
+    $description = trim((string) ($in['desc'] ?? ''));
+    $nameLength = preg_match_all('/./us', $name);
+    $descriptionLength = preg_match_all('/./us', $description);
+    if ($nameLength === false || $descriptionLength === false) {
+        jsonResponse(['ok'=>false,'msg'=>'Agenda title and description must be valid UTF-8 text'], 422);
+    }
+    if ($nameLength > 150 || $descriptionLength > 255) {
+        jsonResponse(['ok'=>false,'msg'=>'Agenda title must be 150 characters or fewer and description 255 characters or fewer'], 422);
+    }
     try {
         $st = $pdo->prepare(
             "INSERT INTO research_agenda (agenda_title, agenda_desc, admin_id_no)
              VALUES (?,?,?) RETURNING agenda_id");
-        $st->execute([trim($in['name']), trim($in['desc'] ?? ''), $_SESSION['id_no']]);
+        $st->execute([$name, $description, $_SESSION['id_no'] ?? null]);
         $newId = (int) $st->fetchColumn();
     } catch (PDOException $e) {
-        jsonResponse(['ok'=>false,'msg'=>'That agenda tag already exists'], 409);
+        if ($e->getCode() === '23505') {
+            jsonResponse(['ok'=>false,'msg'=>'That agenda tag already exists'], 409);
+        }
+        throw $e;
     }
-    logActivity($pdo, 'create_agenda', 'research_agenda', $newId, trim($in['name']));
-    jsonResponse(['ok'=>true,'msg'=>'Research agenda tag saved']);
+    logActivity($pdo, 'create_agenda', 'research_agenda', $newId, $name);
+    jsonResponse(['ok'=>true,'msg'=>'Research agenda created successfully']);
 
 case 'update':
     requirePermission('manage_agenda');
     required($in, ['id','name']);
-    $pdo->prepare("UPDATE research_agenda SET agenda_title = ?, agenda_desc = ? WHERE agenda_id = ?")
-        ->execute([trim($in['name']), trim($in['desc'] ?? ''), (int) $in['id']]);
-    logActivity($pdo, 'update_agenda', 'research_agenda', (int) $in['id'], trim($in['name']));
-    jsonResponse(['ok'=>true,'msg'=>'Research agenda tag saved']);
+    $id = filter_var($in['id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    $name = trim((string) $in['name']);
+    $description = trim((string) ($in['desc'] ?? ''));
+    $nameLength = preg_match_all('/./us', $name);
+    $descriptionLength = preg_match_all('/./us', $description);
+    if (!$id || $name === '') {
+        jsonResponse(['ok'=>false,'msg'=>'Select an agenda and enter a title'], 422);
+    }
+    if ($nameLength === false || $descriptionLength === false) {
+        jsonResponse(['ok'=>false,'msg'=>'Agenda title and description must be valid UTF-8 text'], 422);
+    }
+    if ($nameLength > 150 || $descriptionLength > 255) {
+        jsonResponse(['ok'=>false,'msg'=>'Agenda title must be 150 characters or fewer and description 255 characters or fewer'], 422);
+    }
+    try {
+        $update = $pdo->prepare("UPDATE research_agenda SET agenda_title = ?, agenda_desc = ? WHERE agenda_id = ?");
+        $update->execute([$name, $description, $id]);
+    } catch (PDOException $e) {
+        if ($e->getCode() === '23505') {
+            jsonResponse(['ok'=>false,'msg'=>'That agenda tag already exists'], 409);
+        }
+        throw $e;
+    }
+    if ($update->rowCount() !== 1) {
+        jsonResponse(['ok'=>false,'msg'=>'Research agenda not found'], 404);
+    }
+    logActivity($pdo, 'update_agenda', 'research_agenda', $id, $name);
+    jsonResponse(['ok'=>true,'msg'=>'Research agenda updated successfully']);
 
 case 'archive':
     requirePermission('archive_agenda');
-    $pdo->prepare("UPDATE research_agenda SET agenda_status='archived' WHERE agenda_id = ?")
-        ->execute([(int) $in['id']]);
-    logActivity($pdo, 'archive_agenda', 'research_agenda', (int) $in['id']);
-    jsonResponse(['ok'=>true,'msg'=>'Agenda tag archived']);
+    required($in, ['id']);
+    $id = filter_var($in['id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if (!$id) jsonResponse(['ok'=>false,'msg'=>'Select a valid research agenda'], 422);
+    $archive = $pdo->prepare(
+        "UPDATE research_agenda
+         SET agenda_status = 'archived'
+         WHERE agenda_id = ? AND agenda_status = 'active'
+           AND upload_date <= NOW() - INTERVAL '10 years'"
+    );
+    $archive->execute([$id]);
+    if ($archive->rowCount() !== 1) {
+        jsonResponse(['ok'=>false,'msg'=>'Only active research agendas older than 10 years can be archived'], 422);
+    }
+    logActivity($pdo, 'archive_agenda', 'research_agenda', $id);
+    jsonResponse(['ok'=>true,'msg'=>'Research agenda archived successfully']);
 
 case 'restore':
     requirePermission('archive_agenda');
-    $pdo->prepare("UPDATE research_agenda SET agenda_status='active' WHERE agenda_id = ?")
-        ->execute([(int) $in['id']]);
-    logActivity($pdo, 'restore_agenda', 'research_agenda', (int) $in['id']);
-    jsonResponse(['ok'=>true,'msg'=>'Agenda tag restored']);
+    required($in, ['id']);
+    $id = filter_var($in['id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if (!$id) jsonResponse(['ok'=>false,'msg'=>'Select a valid research agenda'], 422);
+    $restore = $pdo->prepare("UPDATE research_agenda SET agenda_status='active' WHERE agenda_id = ? AND agenda_status = 'archived'");
+    $restore->execute([$id]);
+    if ($restore->rowCount() !== 1) {
+        jsonResponse(['ok'=>false,'msg'=>'Archived research agenda not found'], 404);
+    }
+    logActivity($pdo, 'restore_agenda', 'research_agenda', $id);
+    jsonResponse(['ok'=>true,'msg'=>'Research agenda restored successfully']);
 }
 
 jsonResponse(['ok'=>false,'msg'=>'Unknown action'], 400);

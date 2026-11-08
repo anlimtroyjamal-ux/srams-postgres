@@ -1,5 +1,5 @@
 <?php
-/* GET  /api/outputs.php?q=              → the manage-outputs table
+/* GET  /api/outputs.php?q=&older_than_5_years=1  → the manage-outputs table
    POST /api/outputs.php action=update|restrict|unrestrict|archive|restore */
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
@@ -18,14 +18,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             JOIN program p ON p.prog_id = rw.prog_id
             WHERE 1=1";
     $params = [];
-    if ($q !== '') { $sql .= " AND rw.research_title ILIKE ?"; $params[] = '%'.$q.'%'; }
+
+    if ($q !== '') { 
+        $sql .= " AND rw.research_title ILIKE ?"; 
+        $params[] = '%'.$q.'%'; 
+    }
+
+    // Diagram Alignment: Filter studies > 5 years old for Librarian/Program Head Archiving
+    if (!empty($_GET['older_than_5_years'])) {
+        $fiveYearsAgo = (int)date('Y') - 5;
+        $sql .= " AND rw.year_completed <= ?";
+        $params[] = $fiveYearsAgo;
+    }
 
     // An adviser manages only the works they advise. The librarian and program
     // head, who hold archive_research, see the whole repository.
     if (!can('archive_research')) {
         $sql .= " AND (rw.CA_id_no = ? OR rw.TA_id_no = ?)";
-        $params[] = $_SESSION['id_no'];
-        $params[] = $_SESSION['id_no'];
+        $params[] = $_SESSION['id_no'] ?? '';
+        $params[] = $_SESSION['id_no'] ?? '';
     }
     $sql .= " ORDER BY rw.upload_date DESC LIMIT 200";
 

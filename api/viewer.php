@@ -12,9 +12,9 @@ $stmt = $pdo->prepare(
     "SELECT rw.research_id, rw.research_title, rw.abstract, rw.keywords,
             rw.year_completed, rw.access_status::text AS access_status, p.prog_code, p.prog_id,
             f.file_name, f.page_count, f.ocr_status,
-            STRING_AGG(DISTINCT ra.agenda_title, ', ') AS agenda,
-            STRING_AGG(DISTINCT rt.agenda_id::text, ',') AS agenda_ids,
-            STRING_AGG(DISTINCT au.author_name, ', ') AS authors
+            STRING_AGG(DISTINCT ra.agenda_title, ', ') FILTER (WHERE ra.agenda_title IS NOT NULL) AS agenda,
+            STRING_AGG(DISTINCT rt.agenda_id::text, ',') FILTER (WHERE rt.agenda_id IS NOT NULL) AS agenda_ids,
+            STRING_AGG(DISTINCT au.author_name, ', ') FILTER (WHERE au.author_name IS NOT NULL) AS authors
      FROM research_work rw
      JOIN program p                   ON p.prog_id = rw.prog_id
      LEFT JOIN file f                 ON f.file_id = rw.file_id
@@ -34,8 +34,10 @@ $canOpen = canOpenFullText($pdo, $id, $r['access_status']);
 $pdo->prepare("UPDATE research_work SET view_count = view_count + 1 WHERE research_id = ?")
     ->execute([$id]);
 $pdo->prepare("INSERT INTO research_view (research_id, user_id) VALUES (?,?)")
-    ->execute([$id, $_SESSION['user_id']]);
+    ->execute([$id, $_SESSION['user_id'] ?? null]);
 
+// Record Activity Log
+logActivity($pdo, 'view_research', 'research_work', $id, $r['research_title']);
 jsonResponse(['ok' => true, 'result' => [
     'id'         => (int) $r['research_id'],
     'title'      => $r['research_title'],
@@ -46,7 +48,7 @@ jsonResponse(['ok' => true, 'result' => [
     'progId'     => (int) $r['prog_id'],
     'year'       => (string) $r['year_completed'],
     'agenda'     => $r['agenda'] ?? '',
-    'agendaIds'  => $r['agenda_ids'] ? array_map('intval', explode(',', $r['agenda_ids'])) : [],
+    'agendaIds'  => !empty($r['agenda_ids']) ? array_map('intval', explode(',', $r['agenda_ids'])) : [],
     'restricted' => $r['access_status'] === 'restricted',
     'canOpen'    => $canOpen,
     'pages'      => (int) ($r['page_count'] ?? 0),

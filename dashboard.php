@@ -51,12 +51,17 @@ requireLogin();
    show or hide controls; every endpoint checks it again on the server. */
 const SESSION = {
   role:        <?= json_encode($_SESSION['role']) ?>,
+  baseRole:    <?= json_encode($_SESSION['base_role']) ?>,
+  progId:      <?= json_encode($_SESSION['prog_id'] ?? null) ?>,
   name:        <?= json_encode($_SESSION['name']) ?>,
   idNo:        <?= json_encode($_SESSION['id_no']) ?>,
   permissions: <?= json_encode($_SESSION['permissions']) ?>
 };
 </script>
-<script src="assets/app.js"></script>
+<script src="assets/qrcode-generator.js?v=20261107-2"></script>
+<script src="assets/qrcode-generator-utf8.js?v=20261107-2"></script>
+<script src="assets/qr-payload.js?v=20261107-3"></script>
+<script src="assets/app.js?v=20261107-4"></script>
 <script>initApp(SESSION.role);</script>
 </body>
 </html>

@@ -7,9 +7,9 @@
 --  Run:  psql -U postgres -f srams_postgres.sql
 -- ============================================================
 
-DROP DATABASE IF EXISTS srams;
-CREATE DATABASE srams WITH ENCODING 'UTF8';
-\connect srams
+--DROP DATABASE IF EXISTS srams;
+--CREATE DATABASE srams WITH ENCODING 'UTF8';
+--\connect srams
 
 -- pg_trgm powers fast ILIKE searching on titles and abstracts.
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
@@ -22,7 +22,7 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE TYPE role_type      AS ENUM ('librarian','program_head','class_adviser',
                                     'technical_adviser','faculty','student','crp');
 CREATE TYPE base_role_type AS ENUM ('librarian','program_head','faculty','student','crp');
-CREATE TYPE acc_status_t   AS ENUM ('active','inactive');
+CREATE TYPE acc_status_t   AS ENUM ('active','inactive','retired');
 CREATE TYPE stud_status_t  AS ENUM ('enrolled','graduated','on_leave','dropped');
 CREATE TYPE agenda_stat_t  AS ENUM ('active','archived');
 CREATE TYPE access_stat_t  AS ENUM ('public','restricted');
@@ -72,6 +72,15 @@ CREATE TABLE app_user (
   last_login     TIMESTAMPTZ NULL                -- [ADDED]
 );
 CREATE INDEX idx_user_role ON app_user (user_role);
+
+CREATE TABLE password_change_challenge (
+  user_id               INT PRIMARY KEY REFERENCES app_user(user_id) ON DELETE CASCADE,
+  new_password_hash     VARCHAR(255) NOT NULL,
+  verification_code_hash VARCHAR(255) NOT NULL,
+  attempts              SMALLINT NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
+  created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at            TIMESTAMPTZ NOT NULL
+);
 
 CREATE TABLE admin_head (
   admin_id_no VARCHAR(20) PRIMARY KEY,
@@ -183,7 +192,8 @@ CREATE TABLE research_work (
   updated_by     INT NULL REFERENCES app_user(user_id),
   updated_at     TIMESTAMPTZ DEFAULT NOW(),
   archived_by    INT NULL REFERENCES app_user(user_id),
-  archived_at    TIMESTAMPTZ NULL
+  archived_at    TIMESTAMPTZ NULL,
+  qr_code_path   VARCHAR(255) NULL -- [ADDED] stores the generated QR code asset
 );
 CREATE INDEX idx_rw_year   ON research_work (year_completed);
 CREATE INDEX idx_rw_status ON research_work (work_status, access_status);
@@ -355,7 +365,8 @@ INSERT INTO role_permission (user_role, permission_key) VALUES
  -- Librarian (Admin)
  ('librarian','archive_research'),('librarian','grant_admin'),
  ('librarian','grant_program_head'),('librarian','create_faculty'),
- ('librarian','view_agenda'),
+ ('librarian','view_agenda'),('librarian','manage_agenda'),
+ ('librarian','archive_agenda'),
  ('librarian','view_logs'),('librarian','view_dashboard'),
  ('librarian','view_research'),('librarian','search_keyword'),
  ('librarian','filter_results'),('librarian','search_semantic'),

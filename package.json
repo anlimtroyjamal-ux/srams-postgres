@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "devDependencies": {
+    "jsqr": "1.4.0",
+    "qrcode-generator": "2.0.4"
+  },
+  "scripts": {
+    "test:qr": "node --test tests/qr-generator.test.js",
+    "vendor:qr": "node scripts/vendor-qr.js"
+  }
+}
