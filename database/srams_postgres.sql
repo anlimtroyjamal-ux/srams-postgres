@@ -309,15 +309,15 @@ CREATE TABLE role_permission (
 );
 
 -- ------------------------------------------------------------
---  SEMANTIC SEARCH   [ADDED] — build this last
+--  SEMANTIC SEARCH   [ADDED]
 --
---  If the pgvector extension is available, use the vector column and
---  PostgreSQL will do the cosine similarity itself:
+--  all-MiniLM-L6-v2 produces 384-value embeddings. JSONB keeps these vectors
+--  portable without requiring pgvector; api/semantic_search.php ranks them.
+--  If pgvector is available, this table can instead use a vector column:
 --      CREATE EXTENSION vector;
 --      ALTER TABLE research_embedding ADD COLUMN vec vector(384);
 --      CREATE INDEX ON research_embedding USING hnsw (vec vector_cosine_ops);
---  Then rank with:  ORDER BY vec <=> $1  — no similarity maths in PHP at all.
---  Without pgvector, the JSONB column below still holds the array.
+--  and rank with ORDER BY vec <=> $1 for larger archives.
 -- ------------------------------------------------------------
 CREATE TABLE research_embedding (
   embedding_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

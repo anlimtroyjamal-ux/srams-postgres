@@ -39,6 +39,24 @@ Everything after that happens through the interface. The librarian grants
 Program Head, the Program Head creates faculty and grants Class Adviser, and the
 Class Adviser imports students from a CSV. No further SQL by hand.
 
+### Intelligent semantic search
+
+Semantic search uses a local Python service running
+`sentence-transformers/all-MiniLM-L6-v2`. From the project folder, create an
+environment and install its dependency:
+
+    py -3.12 -m venv .venv
+    .venv\Scripts\activate
+    python -m pip install -r ai_service\requirements.txt
+    python ai_service\server.py
+
+Keep that terminal running while using SRAMS. The model weights download from
+Hugging Face the first time a semantic search is performed; after that, query
+and research text are embedded locally. The PHP connection and model identifier
+are set by `SEMANTIC_SERVICE_URL` and `SEMANTIC_MODEL_NAME` in `config/db.php`.
+Existing abstracts are embedded and cached the first time they are included in
+a semantic search; new or edited abstracts are refreshed on the next search.
+
 ### Email notifications and password verification
 
 Configure the PHP server's mail transport before relying on notifications.
@@ -109,9 +127,11 @@ FULLTEXT matches only the literal word. `database/srams_postgres.sql` has the
 ranked query ready at the bottom; swap it into `api/search.php` once the archive
 grows past a few hundred records.
 
-**Semantic search can live in the database.** With the `pgvector` extension,
-the embedding is a real vector column and PostgreSQL computes the cosine
-similarity itself:
+**Semantic search uses cached model embeddings.** SRAMS uses
+`all-MiniLM-L6-v2` to embed the query and research title, keywords, and abstract.
+The vectors are cached in `research_embedding` as JSONB, so the feature does
+not require `pgvector`. Larger deployments can add the extension and move
+similarity ranking into PostgreSQL:
 
     CREATE EXTENSION vector;
     ALTER TABLE research_embedding ADD COLUMN vec vector(384);
@@ -119,15 +139,16 @@ similarity itself:
 
     SELECT research_id FROM research_embedding ORDER BY vec <=> $1 LIMIT 10;
 
-That single `<=>` operator replaces every line of similarity maths you would
-otherwise write in PHP, and the HNSW index keeps it fast as the archive grows.
-This is a strong answer if the panel asks why PostgreSQL over MySQL.
+The local Python service handles embeddings; the PHP endpoint caches and ranks
+them for the current archive.
 
 ---
 
 ## File map
 
     database/srams_postgres.sql   full schema + seed data + the first admin
+    ai_service/server.py          local all-MiniLM-L6-v2 embedding service
+    ai_service/requirements.txt   Python model dependency
 
     config/db.php           PDO pgsql connection, upload limits, access window
     includes/auth.php       session, effectiveRole(), can(), requirePermission(), logActivity()
@@ -141,6 +162,7 @@ This is a strong answer if the panel asks why PostgreSQL over MySQL.
 
     api/lookups.php         programs, years, agenda, sections for dropdowns
     api/search.php          keyword search with filters (searches OCR text too)
+    api/semantic_search.php model-embedding search, cached in research_embedding
     api/viewer.php          one work + whether this user may open the full text
     api/upload.php          manuscript upload, validated by real MIME type
     api/outputs.php         list · update · restrict · archive · restore
@@ -215,12 +237,7 @@ so a banner asks the student to change it on first sign-in.
 
 ---
 
-## Not built yet, and honestly labelled in the interface
-
-**Semantic search.** The intelligent search box runs the keyword query and tells
-the user that semantic ranking is not connected. Finish it with pgvector as
-described above, plus a Python service that loads `all-MiniLM-L6-v2` and embeds
-each abstract on upload.
+## Not built yet
 
 **OCR.** Scanned uploads are saved with `ocr_status = 'pending'`. Add a script
 that runs Tesseract over them and writes the result into `file.ocr_text` —

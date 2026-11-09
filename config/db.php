@@ -14,6 +14,9 @@ define('UPLOAD_DIR',    __DIR__ . '/../uploads/');
 define('MAX_UPLOAD_MB', 25);
 define('ACCESS_DAYS',   7);        // how long an approved view request stays valid
 
+define('SEMANTIC_MODEL_NAME', 'sentence-transformers/all-MiniLM-L6-v2');
+define('SEMANTIC_SERVICE_URL', 'http://127.0.0.1:8000/embed');
+
 define('MAIL_FROM', 'noreply@hnu.edu.ph');
 define('MAIL_FROM_NAME', 'SRAMS');
 

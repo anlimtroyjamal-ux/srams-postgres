@@ -558,13 +558,18 @@ function sparkline(values) {
 
 /* ------------------ SEARCH ------------------ */
 let searchTimer;
-function debouncedSearch() { clearTimeout(searchTimer); searchTimer = setTimeout(renderResults, 300); }
+let activeSearchMode = 'keyword';
+function debouncedSearch() {
+  activeSearchMode = 'keyword';
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(renderResults, 300);
+}
 
-function paperRow(p, matchPct) {
+function paperRow(p, similarity) {
   const rb  = p.restricted ? ' <span class="tag red">Restricted</span>' : '';
   const act = p.restricted
     ? `<button class="btn btn-ghost btn-sm" style="margin-top:9px" onclick="openRequest(${p.id})">Request to view</button>` : '';
-  const m   = matchPct ? `<span class="match">${matchPct}% match</span>` : '';
+  const m   = similarity != null ? `<span class="match">Similarity ${similarity}</span>` : '';
   const ag  = p.agenda ? `<span class="tag gold">${esc(String(p.agenda).split(',')[0])}</span>` : '';
   const abstract = p.abstract || 'No abstract on file.';
   const abstractText = p.restricted
@@ -642,8 +647,10 @@ async function renderResults() {
   const box  = document.getElementById('results');
   if (!meta) return;
   meta.textContent = 'Searching\u2026';
-  const d = await API.get('search.php', {
-    q:       document.getElementById('kwQuery').value.trim(),
+  const semantic = activeSearchMode === 'semantic'
+    && document.getElementById('aiQuery').value.trim() !== '';
+  const d = await API.get(semantic ? 'semantic_search.php' : 'search.php', {
+    q:       document.getElementById(semantic ? 'aiQuery' : 'kwQuery').value.trim(),
     program: document.getElementById('fProgram').value,
     year:    document.getElementById('fYear').value,
     agenda:  document.getElementById('fAgenda').value,
@@ -654,7 +661,9 @@ async function renderResults() {
     return;
   }
   LAST_RESULTS = d.results;
-  meta.textContent = d.count ? `${d.count} research output${d.count > 1 ? 's' : ''} found` : '';
+  meta.textContent = d.count
+    ? `${d.count} research output${d.count > 1 ? 's' : ''} found${semantic ? ' by semantic similarity' : ''}`
+    : '';
   box.innerHTML = d.count
     ? d.results.map(p => {
         const qrHtml = p.abstract ? `<div class="result-qr">
@@ -666,7 +675,7 @@ async function renderResults() {
         </div>` : '';
         return `
           <div class="result-item" style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;">
-            <div style="flex:1">${paperRow(p)}</div>
+            <div style="flex:1">${paperRow(p, semantic ? Number(p.similarity).toFixed(2) : null)}</div>
             ${qrHtml ? `<div style="padding-top:6px;">${qrHtml}</div>` : ''}
           </div>`;
       }).join('')
@@ -675,19 +684,18 @@ async function renderResults() {
   renderResultQrs();
 }
 function clearFilters() {
+  activeSearchMode = 'keyword';
+  document.getElementById('aiQuery').value = '';
   document.getElementById('kwQuery').value = '';
   ['fProgram', 'fYear', 'fAgenda'].forEach(id => document.getElementById(id).value = '');
   renderResults();
 }
 
-/* The Python embedding service is not connected yet. Rather than fake a
-   ranking, this runs the keyword search and says plainly what happened. */
 async function runAiSearch() {
   const q = document.getElementById('aiQuery').value.trim();
   if (!q) { toast('Type a question first', 'err'); return; }
-  document.getElementById('kwQuery').value = q;
+  activeSearchMode = 'semantic';
   await renderResults();
-  toast('Semantic ranking is not connected yet \u2014 showing keyword results');
 }
 
 /* ------------------ VIEWER ------------------ */
