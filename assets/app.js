@@ -197,8 +197,8 @@ upload: `<section class="page" id="page-upload">
     <div class="grid-2" style="margin-top:20px">
       <div class="field"><label>Research title</label><input type="text" id="upTitle" placeholder="Full thesis title"></div>
       <div class="field"><label>Authors</label>
-        <input type="search" id="upAuthorSearch" placeholder="Search students by name or student number" oninput="renderUploadAuthorOptions()" autocomplete="off">
-        <div id="upAuthorOptions" class="upload-author-options" role="listbox" aria-label="Available student authors"></div>
+        <input type="search" id="upAuthorSearch" placeholder="Search users by name, ID, or program" oninput="renderUploadAuthorOptions()" autocomplete="off">
+        <div id="upAuthorOptions" class="upload-author-options" role="listbox" aria-label="Available user authors"></div>
         <div id="upSelectedAuthors" class="upload-author-selected"></div>
         <div class="hint">Search and select authors in the order printed on the manuscript</div></div>
       <div class="field"><label>Program</label><select id="upProgram"></select></div>
@@ -1539,10 +1539,10 @@ function renderUploadAuthorOptions() {
   const query = (document.getElementById('upAuthorSearch')?.value || '').trim().toLocaleLowerCase();
   const selected = new Set(UPLOAD_AUTHORS_SELECTED.map(a => String(a.id)));
   const matches = users.filter(a => !selected.has(String(a.id)) &&
-    `${a.name} ${a.id} ${a.program || ''}`.toLocaleLowerCase().includes(query)).slice(0, 30);
+    `${a.name} ${a.id} ${a.program || ''} ${a.type || ''}`.toLocaleLowerCase().includes(query)).slice(0, 30);
   options.innerHTML = matches.length ? matches.map(a =>
-    `<button type="button" role="option" class="upload-author-option" onclick="addUploadAuthor('${esc(a.id)}')"><span>${esc(a.name)}</span><small>${esc(a.id)}${a.program ? ` · ${esc(a.program)}` : ''}</small></button>`
-  ).join('') : '<div class="hint">No matching students</div>';
+    `<button type="button" role="option" class="upload-author-option" onclick="addUploadAuthor('${esc(a.id)}')"><span>${esc(a.name)} <small>(${esc(a.type || 'User')})</small></span><small>ID ${esc(a.id)}${a.program ? ` · ${esc(a.program)}` : ''}</small></button>`
+  ).join('') : '<div class="hint">No matching users</div>';
   const selectedEl = document.getElementById('upSelectedAuthors');
   if (selectedEl) selectedEl.innerHTML = UPLOAD_AUTHORS_SELECTED.map((a, i) =>
     `<span class="upload-author-chip">${i + 1}. ${esc(a.name)} <button type="button" aria-label="Remove ${esc(a.name)}" onclick="removeUploadAuthor('${esc(a.id)}')">&times;</button></span>`
@@ -1569,7 +1569,7 @@ async function submitUpload() {
   const fd = new FormData();
   files.forEach(file => fd.append('files[]', file));
   fd.append('title', title);
-  UPLOAD_AUTHORS_SELECTED.forEach(author => fd.append('author_ids[]', author.id));
+  UPLOAD_AUTHORS_SELECTED.forEach(author => fd.append('author_user_ids[]', author.id));
   fd.append('prog_id',       document.getElementById('upProgram').value);
   fd.append('year',          document.getElementById('upYear').value);
   fd.append('access_status', document.getElementById('upAccess').value);

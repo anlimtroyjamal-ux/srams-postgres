@@ -36,13 +36,24 @@ jsonResponse([
         "SELECT DISTINCT year_completed AS y FROM research_work
          WHERE work_status='active' ORDER BY y DESC")->fetchAll(PDO::FETCH_COLUMN),
     'authors' => $pdo->query(
-        "SELECT s.stud_id_no AS id, s.name, p.prog_code AS program
-         FROM student s
-         JOIN app_user u ON u.user_id = s.user_id
+        "SELECT u.user_id AS id,
+                COALESCE(s.name, f.name, a.name, u.email) AS name,
+                CASE WHEN s.user_id IS NOT NULL THEN 'Student'
+                     WHEN f.user_id IS NOT NULL THEN 'Faculty'
+                     ELSE 'Administrator' END AS type,
+                COALESCE(sp.prog_code, fp.prog_code, ap.prog_code) AS program
+         FROM app_user u
+         LEFT JOIN student s ON s.user_id = u.user_id
          LEFT JOIN section sec ON sec.sec_id = s.sec_id
          LEFT JOIN course c ON c.course_id = sec.course_id
-         LEFT JOIN program p ON p.prog_id = c.prog_id
-         WHERE s.acc_status = 'active' AND s.stud_status = 'enrolled'
-         ORDER BY s.name, s.stud_id_no")->fetchAll(),
+         LEFT JOIN program sp ON sp.prog_id = c.prog_id
+         LEFT JOIN faculty f ON f.user_id = u.user_id
+         LEFT JOIN program fp ON fp.prog_id = f.prog_id
+         LEFT JOIN admin_head a ON a.user_id = u.user_id
+         LEFT JOIN program ap ON ap.prog_id = a.prog_id
+         WHERE (s.user_id IS NOT NULL AND s.acc_status = 'active' AND s.stud_status = 'enrolled')
+            OR (f.user_id IS NOT NULL AND f.acc_status = 'active')
+            OR (a.user_id IS NOT NULL AND a.acc_status = 'active')
+         ORDER BY name, u.user_id")->fetchAll(),
     'sections' => $secStmt->fetchAll(),
 ]);

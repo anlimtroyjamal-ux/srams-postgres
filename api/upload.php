@@ -221,21 +221,31 @@ try {
     }
 
     // Sync Authors
-    $authorIds = $in['author_ids'] ?? $_POST['author_ids'] ?? [];
+    $authorIds = $in['author_user_ids'] ?? $_POST['author_user_ids'] ?? [];
     if (!is_array($authorIds)) $authorIds = [$authorIds];
     $authorLookup = $pdo->prepare(
-        "SELECT s.stud_id_no, s.name FROM student s
-         WHERE s.stud_id_no = ? AND s.acc_status = 'active' AND s.stud_status = 'enrolled'"
+        "SELECT u.user_id, s.stud_id_no,
+                COALESCE(s.name, f.name, a.name, u.email) AS name
+         FROM app_user u
+         LEFT JOIN student s ON s.user_id = u.user_id
+         LEFT JOIN faculty f ON f.user_id = u.user_id
+         LEFT JOIN admin_head a ON a.user_id = u.user_id
+         WHERE u.user_id = ? AND (
+             (s.user_id IS NOT NULL AND s.acc_status = 'active' AND s.stud_status = 'enrolled')
+             OR (f.user_id IS NOT NULL AND f.acc_status = 'active')
+             OR (a.user_id IS NOT NULL AND a.acc_status = 'active')
+         )"
     );
     $insAuth = $pdo->prepare(
         "INSERT INTO research_author (research_id, author_order, author_name, stud_id_no)
          VALUES (?, ?, ?, ?)"
     );
     $order = 1;
-    foreach (array_unique(array_map('strval', $authorIds)) as $authorId) {
+    foreach (array_unique(array_map('intval', $authorIds)) as $authorId) {
+        if ($authorId <= 0) continue;
         $authorLookup->execute([$authorId]);
         $author = $authorLookup->fetch();
-        if (!$author) throw new RuntimeException('One of the selected authors is no longer an active student. Refresh the page and select them again.');
+        if (!$author) throw new RuntimeException('One of the selected authors is no longer an active user. Refresh the page and select them again.');
         $insAuth->execute([$researchId, $order++, $author['name'], $author['stud_id_no']]);
     }
 

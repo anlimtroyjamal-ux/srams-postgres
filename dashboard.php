@@ -6,6 +6,9 @@
    ============================================================ */
 require_once __DIR__ . '/includes/auth.php';
 requireLogin();
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('Expires: 0');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -15,7 +18,7 @@ requireLogin();
 <title>SRAMS &middot; <?= htmlspecialchars($_SESSION['name']) ?></title>
 <link rel="icon" href="hnuseal.png">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/style.css?v=20261127-1">
 </head>
 <body>
 <div class="app">
@@ -63,7 +66,7 @@ const SESSION = {
 <script src="assets/qrcode-generator.js?v=20261107-2"></script>
 <script src="assets/qrcode-generator-utf8.js?v=20261107-2"></script>
 <script src="assets/qr-payload.js?v=20261107-3"></script>
-<script src="assets/app.js?v=20261107-4"></script>
+<script src="assets/app.js?v=20261127-3"></script>
 <script>initApp(SESSION.role);</script>
 </body>
 </html>
