@@ -239,6 +239,14 @@ CREATE TABLE research_author (
   PRIMARY KEY (research_id, author_order)
 );
 
+-- [ADDED] A research output may include a manuscript and supporting files.
+CREATE TABLE research_work_file (
+  research_id INT NOT NULL REFERENCES research_work(research_id) ON DELETE CASCADE,
+  file_id     INT NOT NULL UNIQUE REFERENCES file(file_id) ON DELETE CASCADE,
+  file_order  SMALLINT NOT NULL DEFAULT 1,
+  PRIMARY KEY (research_id, file_id)
+);
+
 -- ------------------------------------------------------------
 --  REQUEST
 -- ------------------------------------------------------------

@@ -94,7 +94,7 @@ if ($title === '') {
     jsonResponse(['ok' => false, 'msg' => 'Research title is required.'], 422);
 }
 
-// Extract existing file_id if present
+// Extract existing file_id if present, otherwise store every selected file.
 $fileId = (int) (
     $in['file_id']
     ?? $in['id']
@@ -105,11 +105,36 @@ $fileId = (int) (
     ?? 0
 );
 
+$fileIds = [];
+
+if ($fileId > 0) {
+    $fileIds[] = $fileId;
+}
+
+if (isset($_FILES['files']) && is_array($_FILES['files']['name'] ?? null)) {
+    foreach ($_FILES['files']['name'] as $index => $name) {
+        $fileEntry = [
+            'name' => $name,
+            'type' => $_FILES['files']['type'][$index] ?? '',
+            'tmp_name' => $_FILES['files']['tmp_name'][$index] ?? '',
+            'error' => $_FILES['files']['error'][$index] ?? UPLOAD_ERR_NO_FILE,
+            'size' => $_FILES['files']['size'][$index] ?? 0,
+        ];
+        try {
+            $fileIds[] = processUploadedFile($pdo, $fileEntry);
+        } catch (Throwable $e) {
+            jsonResponse(['ok' => false, 'msg' => 'File save error: ' . $e->getMessage()], 422);
+        }
+    }
+    $fileId = $fileIds[0] ?? 0;
+}
+
 if ($fileId <= 0) {
     foreach (['file', 'manuscript'] as $field) {
         if (isset($_FILES[$field])) {
             try {
                 $fileId = processUploadedFile($pdo, $_FILES[$field]);
+                $fileIds[] = $fileId;
             } catch (Throwable $e) {
                 jsonResponse(['ok' => false, 'msg' => 'File save error: ' . $e->getMessage()], 422);
             }
@@ -188,17 +213,30 @@ try {
 
     $researchId = (int) $stmt->fetchColumn();
 
+    $insFile = $pdo->prepare(
+        "INSERT INTO research_work_file (research_id, file_id, file_order) VALUES (?, ?, ?)"
+    );
+    foreach ($fileIds as $order => $attachedFileId) {
+        $insFile->execute([$researchId, $attachedFileId, $order + 1]);
+    }
+
     // Sync Authors
-    $authorsStr = trim((string) ($in['authors'] ?? $_POST['authors'] ?? ''));
-    if ($authorsStr !== '') {
-        $authorList = array_map('trim', explode(',', $authorsStr));
-        $insAuth = $pdo->prepare("INSERT INTO research_author (research_id, author_order, author_name) VALUES (?, ?, ?)");
-        $order = 1;
-        foreach ($authorList as $authorName) {
-            if ($authorName !== '') {
-                $insAuth->execute([$researchId, $order++, $authorName]);
-            }
-        }
+    $authorIds = $in['author_ids'] ?? $_POST['author_ids'] ?? [];
+    if (!is_array($authorIds)) $authorIds = [$authorIds];
+    $authorLookup = $pdo->prepare(
+        "SELECT s.stud_id_no, s.name FROM student s
+         WHERE s.stud_id_no = ? AND s.acc_status = 'active' AND s.stud_status = 'enrolled'"
+    );
+    $insAuth = $pdo->prepare(
+        "INSERT INTO research_author (research_id, author_order, author_name, stud_id_no)
+         VALUES (?, ?, ?, ?)"
+    );
+    $order = 1;
+    foreach (array_unique(array_map('strval', $authorIds)) as $authorId) {
+        $authorLookup->execute([$authorId]);
+        $author = $authorLookup->fetch();
+        if (!$author) throw new RuntimeException('One of the selected authors is no longer an active student. Refresh the page and select them again.');
+        $insAuth->execute([$researchId, $order++, $author['name'], $author['stud_id_no']]);
     }
 
     // Sync Agenda Tags

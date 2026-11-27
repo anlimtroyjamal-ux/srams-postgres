@@ -35,5 +35,14 @@ jsonResponse([
     'years' => $pdo->query(
         "SELECT DISTINCT year_completed AS y FROM research_work
          WHERE work_status='active' ORDER BY y DESC")->fetchAll(PDO::FETCH_COLUMN),
+    'authors' => $pdo->query(
+        "SELECT s.stud_id_no AS id, s.name, p.prog_code AS program
+         FROM student s
+         JOIN app_user u ON u.user_id = s.user_id
+         LEFT JOIN section sec ON sec.sec_id = s.sec_id
+         LEFT JOIN course c ON c.course_id = sec.course_id
+         LEFT JOIN program p ON p.prog_id = c.prog_id
+         WHERE s.acc_status = 'active' AND s.stud_status = 'enrolled'
+         ORDER BY s.name, s.stud_id_no")->fetchAll(),
     'sections' => $secStmt->fetchAll(),
 ]);

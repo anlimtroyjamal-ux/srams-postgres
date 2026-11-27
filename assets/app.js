@@ -188,16 +188,19 @@ search: `<section class="page" id="page-search">
 upload: `<section class="page" id="page-upload">
   <div class="page-head"><div><h2>Upload research output</h2><p>Add a softcopy or scanned manuscript to the archive</p></div></div>
   <div class="card">
-    <input type="file" id="upFile" accept=".pdf,.docx,.jpg,.jpeg,.png" style="display:none" onchange="fileChosen()">
+    <input type="file" id="upFile" accept=".pdf,.docx,.jpg,.jpeg,.png" style="display:none" multiple onchange="fileChosen()">
     <div class="upload-zone" id="uploadZone" onclick="document.getElementById('upFile').click()">
       <div class="icon">&#8679;</div>
-      <div class="big" id="uploadZoneTxt">Click to choose a PDF, DOCX, or scanned page</div>
+      <div class="big" id="uploadZoneTxt">Click to choose one or more PDF, DOCX, or scanned files</div>
       <small>Scans are queued for OCR so their text becomes searchable</small>
     </div>
     <div class="grid-2" style="margin-top:20px">
       <div class="field"><label>Research title</label><input type="text" id="upTitle" placeholder="Full thesis title"></div>
-      <div class="field"><label>Authors</label><input type="text" id="upAuthors" placeholder="Reyes, D., Villamor, K.">
-        <div class="hint">Comma separated, in the order printed on the manuscript</div></div>
+      <div class="field"><label>Authors</label>
+        <input type="search" id="upAuthorSearch" placeholder="Search students by name or student number" oninput="renderUploadAuthorOptions()" autocomplete="off">
+        <div id="upAuthorOptions" class="upload-author-options" role="listbox" aria-label="Available student authors"></div>
+        <div id="upSelectedAuthors" class="upload-author-selected"></div>
+        <div class="hint">Search and select authors in the order printed on the manuscript</div></div>
       <div class="field"><label>Program</label><select id="upProgram"></select></div>
       <div class="field"><label>Year completed</label><select id="upYear"></select></div>
       <div class="field"><label>Research agenda</label><select id="upAgenda"></select></div>
@@ -310,7 +313,7 @@ const MODALS = `
   <h3 id="vTitle">&mdash;</h3><div class="viewer-meta" id="vMeta"></div>
   <div class="viewer-abstract"><b>Abstract</b><span id="vAbstract"></span></div>
   <div class="viewer-doc"><div class="pdf-ic">DOC</div>
-    <div style="flex:1"><b id="vFile"></b><div style="font-size:12px;color:var(--faint)" id="vPages"></div></div>
+    <div style="flex:1"><select id="vFileSelect" style="max-width:100%"></select><div style="font-size:12px;color:var(--faint)" id="vPages"></div></div>
     <button class="btn btn-ghost btn-sm" id="vOpenBtn">Open full text</button></div>
   <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Close</button></div></div></div>
 
@@ -481,6 +484,7 @@ const MODALS = `
 /* ------------------ STATE ------------------ */
 let cfg = null;
 let LOOKUPS = { programs: [], agenda: [], years: [], sections: [] };
+let UPLOAD_AUTHORS_SELECTED = [];
 let LAST_RESULTS = [], AGENDA_CACHE = [], OUTPUT_CACHE = [], EDIT_AGENDA = new Set();
 
 /* ------------------ INIT ------------------ */
@@ -616,6 +620,7 @@ async function loadLookups() {
   const d = await API.get('lookups.php');
   if (!d.ok) return;
   LOOKUPS = d;
+  renderUploadAuthorOptions();
   const fill = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
 
   populateCollegeSelect('dashCollege');
@@ -963,7 +968,9 @@ async function openViewer(id) {
      ${p.agenda ? `<span class="tag gold">${esc(String(p.agenda).split(',')[0])}</span>` : ''}
      ${p.restricted ? '<span class="tag red">Restricted</span>' : ''}`;
   setText('vAbstract', ' ' + (p.abstract || 'No abstract on file.'));
-  setText('vFile',  p.fileName);
+  const fileSelect = document.getElementById('vFileSelect');
+  const files = p.files?.length ? p.files : [{ id: 0, name: p.fileName }];
+  fileSelect.innerHTML = files.map((f, i) => `<option value="${esc(f.id)}">${esc(f.name)}${i === 0 ? ' (primary)' : ''}</option>`).join('');
   setText('vPages', [p.pages ? p.pages + ' pages' : null,
                      p.ocrStatus === 'done' ? 'Text indexed'
                      : p.ocrStatus === 'pending' ? 'OCR pending'
@@ -973,7 +980,10 @@ async function openViewer(id) {
   const btn = document.getElementById('vOpenBtn');
   if (p.canOpen) {
     btn.textContent = 'Open full text';
-    btn.onclick = () => window.open('file.php?id=' + p.id, '_blank');
+    btn.onclick = () => {
+      const fileId = fileSelect.value;
+      window.open('file.php?id=' + p.id + (fileId ? '&file_id=' + encodeURIComponent(fileId) : ''), '_blank');
+    };
   } else {
     btn.textContent = 'Request to view';
     btn.onclick = () => { closeModals(); openRequest(p.id); };
@@ -1516,14 +1526,40 @@ async function uploadClassList() {
 
 /* ------------------ UPLOAD ------------------ */
 function fileChosen() {
-  const f = document.getElementById('upFile').files[0];
-  if (!f) return;
-  setText('uploadZoneTxt', `${f.name} attached \u2713 (${Math.round(f.size / 1024)} KB)`);
+  const files = [...document.getElementById('upFile').files];
+  if (!files.length) return;
+  const totalKb = Math.round(files.reduce((sum, file) => sum + file.size, 0) / 1024);
+  setText('uploadZoneTxt', `${files.length} file${files.length === 1 ? '' : 's'} attached \u2713 (${totalKb} KB total): ${files.map(f => f.name).join(', ')}`);
   document.getElementById('uploadZone').style.borderColor = 'var(--green)';
 }
+function renderUploadAuthorOptions() {
+  const options = document.getElementById('upAuthorOptions');
+  if (!options) return;
+  const users = LOOKUPS.authors || [];
+  const query = (document.getElementById('upAuthorSearch')?.value || '').trim().toLocaleLowerCase();
+  const selected = new Set(UPLOAD_AUTHORS_SELECTED.map(a => String(a.id)));
+  const matches = users.filter(a => !selected.has(String(a.id)) &&
+    `${a.name} ${a.id} ${a.program || ''}`.toLocaleLowerCase().includes(query)).slice(0, 30);
+  options.innerHTML = matches.length ? matches.map(a =>
+    `<button type="button" role="option" class="upload-author-option" onclick="addUploadAuthor('${esc(a.id)}')"><span>${esc(a.name)}</span><small>${esc(a.id)}${a.program ? ` · ${esc(a.program)}` : ''}</small></button>`
+  ).join('') : '<div class="hint">No matching students</div>';
+  const selectedEl = document.getElementById('upSelectedAuthors');
+  if (selectedEl) selectedEl.innerHTML = UPLOAD_AUTHORS_SELECTED.map((a, i) =>
+    `<span class="upload-author-chip">${i + 1}. ${esc(a.name)} <button type="button" aria-label="Remove ${esc(a.name)}" onclick="removeUploadAuthor('${esc(a.id)}')">&times;</button></span>`
+  ).join('');
+}
+function addUploadAuthor(id) {
+  const author = (LOOKUPS.authors || []).find(a => String(a.id) === String(id));
+  if (author && !UPLOAD_AUTHORS_SELECTED.some(a => String(a.id) === String(id))) UPLOAD_AUTHORS_SELECTED.push(author);
+  renderUploadAuthorOptions();
+}
+function removeUploadAuthor(id) {
+  UPLOAD_AUTHORS_SELECTED = UPLOAD_AUTHORS_SELECTED.filter(a => String(a.id) !== String(id));
+  renderUploadAuthorOptions();
+}
 async function submitUpload() {
-  const file = document.getElementById('upFile').files[0];
-  if (!file) { toast('Attach the manuscript file first', 'err'); return; }
+  const files = [...document.getElementById('upFile').files];
+  if (!files.length) { toast('Attach at least one manuscript file first', 'err'); return; }
   const title = document.getElementById('upTitle').value.trim();
   if (!title) { toast('Research title is required', 'err'); return; }
 
@@ -1531,9 +1567,9 @@ async function submitUpload() {
   btn.disabled = true; btn.textContent = 'Uploading\u2026';
 
   const fd = new FormData();
-  fd.append('file', file);
+  files.forEach(file => fd.append('files[]', file));
   fd.append('title', title);
-  fd.append('authors',       document.getElementById('upAuthors').value.trim());
+  UPLOAD_AUTHORS_SELECTED.forEach(author => fd.append('author_ids[]', author.id));
   fd.append('prog_id',       document.getElementById('upProgram').value);
   fd.append('year',          document.getElementById('upYear').value);
   fd.append('access_status', document.getElementById('upAccess').value);
@@ -1570,9 +1606,11 @@ async function submitUpload() {
       document.getElementById('uploadQrTitle').textContent = 'QR code unavailable';
     }
 
-    ['upTitle', 'upAuthors', 'upAbstract', 'upKeywords'].forEach(id => document.getElementById(id).value = '');
+    ['upTitle', 'upAuthorSearch', 'upAbstract', 'upKeywords'].forEach(id => document.getElementById(id).value = '');
+    UPLOAD_AUTHORS_SELECTED = [];
+    renderUploadAuthorOptions();
     document.getElementById('upFile').value = '';
-    setText('uploadZoneTxt', 'Click to choose a PDF, DOCX, or scanned page');
+    setText('uploadZoneTxt', 'Click to choose one or more PDF, DOCX, or scanned files');
     document.getElementById('uploadZone').style.borderColor = '';
     loadLookups();
   }

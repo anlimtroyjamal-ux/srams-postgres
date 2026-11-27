@@ -31,6 +31,13 @@ $r = $stmt->fetch();
 if (!$r) jsonResponse(['ok' => false, 'msg' => 'Research output not found'], 404);
 
 $canOpen = canOpenFullText($pdo, $id, $r['access_status']);
+$filesStmt = $pdo->prepare(
+    "SELECT f.file_id AS id, f.file_name AS name
+     FROM research_work_file rwf JOIN file f ON f.file_id = rwf.file_id
+     WHERE rwf.research_id = ? ORDER BY rwf.file_order, f.file_id"
+);
+$filesStmt->execute([$id]);
+$files = $filesStmt->fetchAll();
 
 // Count the view only when the abstract is actually shown to a reader.
 $pdo->prepare("UPDATE research_work SET view_count = view_count + 1 WHERE research_id = ?")
@@ -56,5 +63,6 @@ jsonResponse(['ok' => true, 'result' => [
     'canOpen'    => $canOpen,
     'pages'      => (int) ($r['page_count'] ?? 0),
     'fileName'   => $r['file_name'] ?? 'No file attached',
+    'files'      => array_map(fn($f) => ['id' => (int) $f['id'], 'name' => $f['name']], $files),
     'ocrStatus'  => $r['ocr_status'] ?? 'not_needed',
 ]]);

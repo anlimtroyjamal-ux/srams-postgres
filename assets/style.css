@@ -161,6 +161,13 @@ tbody tr:hover{background:#FAFBF8}
 .upload-zone .icon{font-size:26px;margin-bottom:8px;color:var(--green)}
 .upload-zone .big{font-size:15px;color:var(--ink);font-weight:500;margin-bottom:3px}
 .upload-zone small{font-size:12.5px}
+.upload-author-options{max-height:190px;overflow:auto;border:1px solid var(--line);border-radius:9px;margin-top:6px;background:#fff}
+.upload-author-option{display:flex;width:100%;justify-content:space-between;gap:12px;text-align:left;padding:8px 10px;background:transparent;color:var(--ink);border:0;border-bottom:1px solid var(--line);border-radius:0;font-size:13px}
+.upload-author-option:hover{background:var(--green-soft)}
+.upload-author-option small{color:var(--muted);white-space:nowrap}
+.upload-author-selected{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.upload-author-chip{display:inline-flex;align-items:center;gap:6px;background:var(--green-soft);color:var(--green);border-radius:16px;padding:4px 9px;font-size:12px}
+.upload-author-chip button{border:0;background:transparent;color:inherit;padding:0 2px;font-size:16px;line-height:1}
 .toast{position:fixed;bottom:24px;right:24px;background:var(--green-deep);color:#fff;padding:13px 19px;border-radius:10px;font-size:14px;opacity:0;transform:translateY(10px);transition:.22s;pointer-events:none;z-index:120;box-shadow:0 8px 24px rgba(19,42,33,.35);max-width:340px}
 .toast.show{opacity:1;transform:none}
 .toast.err{background:var(--red)}
