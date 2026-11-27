@@ -1,8 +1,9 @@
 <?php
-/* POST /api/class_list.php  (multipart)  fields: csv, sec_id
+/* POST /api/class_list.php (multipart): csv plus sec_id or subject_name/section_code
    CSV/Excel columns: stud_id_no, name, email                  */
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/sections.php';
 requirePermission('upload_class_list');
 requireMethod('POST');
 
@@ -10,7 +11,22 @@ if (!isset($_FILES['csv']) || $_FILES['csv']['error'] !== UPLOAD_ERR_OK) {
     jsonResponse(['ok'=>false,'msg'=>'Attach an Excel/CSV class list file'], 422);
 }
 $secId = (int) ($_POST['sec_id'] ?? 0);
-if ($secId <= 0) jsonResponse(['ok'=>false,'msg'=>'Choose the section'], 422);
+$subjectName = trim((string) ($_POST['subject_name'] ?? ''));
+$sectionCode = trim((string) ($_POST['section_code'] ?? ''));
+$hasTypedSection = $subjectName !== '' || $sectionCode !== '';
+if ($secId > 0 && $hasTypedSection) {
+    jsonResponse(['ok'=>false,'msg'=>'Choose an existing section or enter a subject and section letter, not both.'], 422);
+}
+if ($hasTypedSection) {
+    try {
+        $secId = resolveAdviserSection($pdo, (int) $_SESSION['user_id'], $subjectName, $sectionCode);
+    } catch (InvalidArgumentException | RuntimeException $e) {
+        jsonResponse(['ok'=>false,'msg'=>$e->getMessage()], 422);
+    } catch (Throwable $e) {
+        jsonResponse(['ok'=>false,'msg'=>'Could not create or find that section.'], 500);
+    }
+}
+if ($secId <= 0) jsonResponse(['ok'=>false,'msg'=>'Choose an existing section or enter a subject and section letter.'], 422);
 
 // Activity Diagram RBAC Guard: Verify section belongs to logged-in Class Adviser (if not Program Head)
 if (!can('grant_program_head')) {

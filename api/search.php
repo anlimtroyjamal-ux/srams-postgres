@@ -12,7 +12,7 @@ $agenda         = trim($_GET['agenda'] ?? '');
 $restrictedOnly = !empty($_GET['restricted_only']);
 
 $sql = "SELECT rw.research_id, rw.research_title, rw.abstract, rw.year_completed,
-               rw.access_status::text AS access_status, p.prog_code,
+               rw.access_status::text AS access_status, p.prog_code, p.prog_name,
                STRING_AGG(DISTINCT ra.agenda_title, ', ') AS agenda,
                STRING_AGG(DISTINCT au.author_name, ' · ') AS authors
         FROM research_work rw
@@ -40,7 +40,7 @@ if ($restrictedOnly) {
     $sql .= " AND rw.access_status = 'restricted'";
 }
 
-$sql .= " GROUP BY rw.research_id, p.prog_code";
+$sql .= " GROUP BY rw.research_id, p.prog_code, p.prog_name";
 
 // Filter by agenda using HAVING to account for GROUP BY aggregation
 if ($agenda !== '') {
@@ -68,6 +68,7 @@ jsonResponse([
         'abstract'   => $r['abstract'],
         'authors'    => $r['authors'] ?? '',
         'program'    => $r['prog_code'],
+        'programName'=> $r['prog_name'],
         'year'       => (string) $r['year_completed'],
         'agenda'     => $r['agenda'] ?? '',
         'restricted' => $r['access_status'] === 'restricted',

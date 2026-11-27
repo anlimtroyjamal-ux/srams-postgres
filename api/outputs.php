@@ -13,7 +13,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $q = trim($_GET['q'] ?? '');
 
     $sql = "SELECT rw.research_id, rw.research_title, rw.year_completed,
-                   rw.access_status::text AS access_status, rw.work_status::text AS work_status, p.prog_code
+                   rw.access_status::text AS access_status, rw.work_status::text AS work_status,
+                   p.prog_code, p.prog_name
             FROM research_work rw
             JOIN program p ON p.prog_id = rw.prog_id
             WHERE 1=1";
@@ -48,6 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         'id'         => (int) $r['research_id'],
         'title'      => $r['research_title'],
         'program'    => $r['prog_code'],
+        'programName'=> $r['prog_name'],
         'year'       => (string) $r['year_completed'],
         'restricted' => $r['access_status'] === 'restricted',
         'archived'   => $r['work_status'] === 'archived',

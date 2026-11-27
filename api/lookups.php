@@ -5,14 +5,17 @@ require_once __DIR__ . '/../includes/helpers.php';
 requireLogin();
 
 // Filter sections based on role: Advisers see only their sections, Admins/PH see all
-$secSql = "SELECT sec_id AS id, sec_code AS code FROM section";
+$secSql = "SELECT sec.sec_id AS id,
+                  CASE WHEN c.course_name IS NULL THEN sec.sec_code
+                       ELSE c.course_name || ' — ' || sec.sec_code END AS code
+           FROM section sec LEFT JOIN course c ON c.course_id = sec.course_id";
 $secParams = [];
 
 if (!can('grant_program_head') && !can('archive_research')) {
-    $secSql .= " WHERE CA_id_no = ?";
+    $secSql .= " WHERE sec.CA_id_no = ?";
     $secParams[] = $_SESSION['id_no'] ?? '';
 }
-$secSql .= " ORDER BY sec_code";
+$secSql .= " ORDER BY code";
 
 $secStmt = $pdo->prepare($secSql);
 $secStmt->execute($secParams);
@@ -20,8 +23,12 @@ $secStmt->execute($secParams);
 jsonResponse([
     'ok' => true,
     'programs' => $pdo->query(
-        "SELECT prog_id AS id, prog_code AS code, prog_name AS name
-         FROM program ORDER BY prog_code")->fetchAll(),
+        "SELECT p.prog_id AS id, p.prog_code AS code, p.prog_name AS name,
+                c.college_id AS college_id, c.college_name AS college
+         FROM program p
+         JOIN department d ON d.dept_id = p.dept_id
+         JOIN college c ON c.college_id = d.college_id
+         ORDER BY c.college_name, p.prog_code")->fetchAll(),
     'agenda' => $pdo->query(
         "SELECT agenda_id AS id, agenda_title AS name
          FROM research_agenda WHERE agenda_status='active' ORDER BY agenda_title")->fetchAll(),

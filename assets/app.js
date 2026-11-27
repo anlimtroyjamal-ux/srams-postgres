@@ -102,16 +102,35 @@ const SECTIONS = {
 stats: `<section class="page" id="page-stats">
   <div class="page-head">
     <div><h2>Analytics dashboard</h2><p>Repository activity across the archive</p></div>
-    <button class="btn btn-primary btn-sm" onclick="openModal('reportModal')">Generate report</button>
+    <button class="btn btn-primary btn-sm" onclick="updateReportScopeFields();openModal('reportModal')">Generate report</button>
+  </div>
+  <div class="card analytics-filter-card">
+    <div class="analytics-filter-head"><h3>Filter analytics</h3>
+      <button class="btn btn-ghost btn-sm" onclick="clearDashboardFilters()">Clear filters</button></div>
+    <div class="grid-4">
+      <div class="field"><label for="dashCollege">College</label><select id="dashCollege" onchange="dashboardCollegeChanged()"><option value="">All colleges</option></select></div>
+      <div class="field"><label for="dashProgram">Program</label><select id="dashProgram" onchange="applyDashboardFilters()"><option value="">All programs</option></select></div>
+      <div class="field"><label for="dashYearFrom">Year completed from</label><input type="number" id="dashYearFrom" min="1900" max="2200" onchange="applyDashboardFilters()" placeholder="Any year"></div>
+      <div class="field"><label for="dashYearTo">Year completed to</label><input type="number" id="dashYearTo" min="1900" max="2200" onchange="applyDashboardFilters()" placeholder="Any year"></div>
+      <div class="field"><label for="dashAccess">Access level</label><select id="dashAccess" onchange="applyDashboardFilters()">
+        <option value="">All access levels</option><option value="public">Public</option><option value="restricted">Restricted</option>
+      </select></div>
+      <div class="field"><label for="dashWorkStatus">Research status</label><select id="dashWorkStatus" onchange="applyDashboardFilters()">
+        <option value="active">Active</option><option value="archived">Archived</option><option value="all">All statuses</option>
+      </select></div>
+      <div class="field"><label for="dashRequestFrom">Requests from</label><input type="date" id="dashRequestFrom" onchange="applyDashboardFilters()"></div>
+      <div class="field"><label for="dashRequestTo">Requests to</label><input type="date" id="dashRequestTo" onchange="applyDashboardFilters()"></div>
+    </div>
+    <p class="hint analytics-filter-hint">Research output, request history, agenda, and program metrics update with these filters. Search activity remains across the archive.</p>
   </div>
   <div class="grid-4">
-    <div class="stat"><div class="num" id="sTotal">&mdash;</div><div class="lbl">Archived research outputs</div><div class="delta" id="sTotalD"></div></div>
+    <div class="stat"><div class="num" id="sTotal">&mdash;</div><div class="lbl">Research outputs</div><div class="delta" id="sTotalD"></div></div>
     <div class="stat"><div class="num" id="sSearch">&mdash;</div><div class="lbl">Searches this week</div><div class="delta" id="sSearchD"></div></div>
     <div class="stat"><div class="num" id="sPending">&mdash;</div><div class="lbl">Pending view requests</div><div class="delta warn" id="sPendingD"></div></div>
     <div class="stat"><div class="num" id="sSem">&mdash;</div><div class="lbl">Uploads this semester</div><div class="delta"></div></div>
   </div>
   <div class="grid-2" style="margin-top:16px">
-    <div class="card"><h3>Outputs by program</h3><div class="bars" id="barsBox"></div>    </div>
+    <div class="card"><h3>Outputs by college &amp; program</h3><div class="program-groups" id="barsBox"></div></div>
     <div class="card">
       <div class="field" id="agendaArchiveFilterWrap" style="display:none;max-width:300px;margin-bottom:16px">
         <label for="agendaArchiveFilter">Filter agendas</label>
@@ -129,6 +148,16 @@ stats: `<section class="page" id="page-stats">
     <div class="card"><h3>Outputs by research agenda</h3>
       <table><thead><tr><th>Agenda</th><th style="text-align:right">Tagged</th></tr></thead>
       <tbody id="byAgendaBody"></tbody></table></div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <div class="analytics-filter-head">
+      <div><h3>View request history</h3><p class="hint" style="margin:4px 0 0">See who requested each work, who it was sent to, and who made the decision.</p></div>
+      <button class="btn btn-ghost btn-sm" onclick="exportRequestHistory()">Export request log</button>
+    </div>
+    <div style="overflow-x:auto">
+      <table><thead><tr><th>Research output / purpose</th><th>Requested by</th><th>Sent to</th><th>Request</th><th>Decision</th><th>Decided by</th></tr></thead>
+      <tbody id="requestHistoryBody"><tr><td colspan="6" style="color:var(--muted)">Loading request history…</td></tr></tbody></table>
+    </div>
   </div>
 </section>`,
 
@@ -223,6 +252,7 @@ accounts: `<section class="page" id="page-accounts">
   <div class="page-head">
     <div><h2 id="accountsTitle">Accounts &amp; roles</h2><p id="accountsSub">Manage users and role assignments</p></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-primary btn-sm" id="singleStudentBtn" onclick="openSingleStudentModal()">+ Add single student</button>
       <button class="btn btn-ghost btn-sm"   id="classListBtn"  onclick="openModal('classListModal')">&#8679; Upload class list</button>
       <button class="btn btn-ghost btn-sm"   id="facultyStatusBtn" onclick="openFacultyStatusFlow()">Set faculty account status</button>
       <button class="btn btn-primary btn-sm" id="newAccountBtn" onclick="openAccountModal()">+ New faculty</button>
@@ -340,6 +370,17 @@ const MODALS = `
   <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
   <button class="btn btn-primary" onclick="createAccount()">Create account</button></div></div></div>
 
+<div class="modal-bg" id="resetPasswordModal"><div class="modal">
+  <h3>Temporary password</h3>
+  <p id="resetPasswordMessage" style="color:var(--muted);font-size:13.5px;margin-bottom:14px"></p>
+  <div class="field"><label for="resetPasswordValue">One-time temporary password</label>
+    <input type="text" id="resetPasswordValue" readonly autocomplete="off" spellcheck="false" style="font-family:monospace;user-select:all">
+    <div class="hint">The account must change this password at the next sign-in. This password will not be available again from the dashboard.</div>
+  </div>
+  <div class="actions"><button class="btn btn-ghost" onclick="copyResetPassword()">Copy password</button>
+    <button class="btn btn-primary" onclick="closeModals()">Done</button></div>
+</div></div>
+
 <div class="modal-bg" id="facultyStatusModal"><div class="modal">
   <h3>Set faculty account status</h3>
   <div class="field"><label for="facultyStatus">Choose a status</label>
@@ -361,11 +402,43 @@ const MODALS = `
 
 <div class="modal-bg" id="classListModal"><div class="modal">
   <h3>Upload class list</h3>
-  <div class="field"><label>Section</label><select id="clSection"></select></div>
+  <div class="field"><label for="clSection">Existing section</label><select id="clSection" onchange="clearTypedSection('cl')"></select></div>
+  <div class="adviser-section-fields" id="clTypedSectionFields" style="display:none">
+    <div class="field"><label for="clSubject">Subject code or name</label><input id="clSubject" maxlength="150" placeholder="e.g. CS 101 — Introduction to Computing" oninput="clearExistingSection('cl')"></div>
+    <div class="field"><label for="clSectionCode">Section letter</label><input id="clSectionCode" maxlength="30" placeholder="e.g. A" oninput="clearExistingSection('cl')"></div>
+    <div class="hint">Choose an existing section above, or enter a subject and section letter to create or reuse one.</div>
+  </div>
   <div class="field"><label>CSV file</label><input type="file" id="clFile" accept=".csv">
     <div class="hint">Columns: stud_id_no, name, email &mdash; the student number becomes the temporary password</div></div>
   <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
   <button class="btn btn-primary" onclick="uploadClassList()">Upload</button></div></div></div>
+
+<div class="modal-bg" id="singleStudentModal"><div class="modal">
+  <h3>Add a single student</h3>
+  <div class="field"><label for="singleStudentSection">Existing section</label><select id="singleStudentSection" onchange="clearTypedSection('singleStudent')" required></select></div>
+  <div class="adviser-section-fields" id="singleStudentTypedSectionFields" style="display:none">
+    <div class="field"><label for="singleStudentSubject">Subject code or name</label><input id="singleStudentSubject" maxlength="150" placeholder="e.g. CS 101 — Introduction to Computing" oninput="clearExistingSection('singleStudent')"></div>
+    <div class="field"><label for="singleStudentSectionCode">Section letter</label><input id="singleStudentSectionCode" maxlength="30" placeholder="e.g. A" oninput="clearExistingSection('singleStudent')"></div>
+    <div class="hint">Choose an existing section above, or enter a subject and section letter to create or reuse one.</div>
+  </div>
+  <div class="field"><label for="singleStudentId">Student ID number</label>
+    <input type="text" id="singleStudentId" maxlength="20" required autocomplete="off" placeholder="Student number">
+    <div class="hint">The student number is used as a temporary password; the student must change it at first sign-in.</div>
+  </div>
+  <div class="field"><label for="singleStudentName">Full name</label>
+    <input type="text" id="singleStudentName" maxlength="120" required autocomplete="name" placeholder="Surname, First name">
+  </div>
+  <div class="field"><label for="singleStudentEmail">Institutional email</label>
+    <input type="email" id="singleStudentEmail" maxlength="120" required autocomplete="email" placeholder="student@hnu.edu.ph">
+  </div>
+  <div id="singleStudentResult" style="display:none;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:8px">
+    <p id="singleStudentMessage" style="margin:0 0 8px"></p>
+    <strong>Temporary password: <code id="singleStudentTempPassword" style="user-select:all"></code></strong>
+    <p style="font-size:12px;color:var(--muted);margin:8px 0 0">Save this password before closing. It will not be available again.</p>
+  </div>
+  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
+    <button class="btn btn-primary" onclick="createSingleStudent()">Create student</button></div>
+</div></div>
 
 <div class="modal-bg" id="confirmModal"><div class="modal">
   <h3 id="confirmTitle">Are you sure?</h3>
@@ -373,14 +446,34 @@ const MODALS = `
   <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
   <button class="btn btn-danger" id="confirmBtn">Confirm</button></div></div></div>
 
-<div class="modal-bg" id="reportModal"><div class="modal">
+<div class="modal-bg" id="reportModal"><div class="modal wide">
   <h3>Generate report</h3>
-  <div class="field"><label>Report scope</label><select id="rpScope">
+  <div class="field"><label>Report scope</label><select id="rpScope" onchange="updateReportScopeFields()">
     <option value="all">All research outputs</option>
     <option value="program">Summary by program</option>
     <option value="agenda">Summary by research agenda</option>
     <option value="requests">View request history</option></select></div>
-  <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
+  <div class="grid-2">
+    <div class="field"><label for="rpCollege">College</label><select id="rpCollege" onchange="reportCollegeChanged()"><option value="">All colleges</option></select></div>
+    <div class="field"><label for="rpProgram">Program</label><select id="rpProgram"><option value="">All programs</option></select></div>
+    <div class="field"><label for="rpYearFrom">Year completed from</label><input type="number" id="rpYearFrom" min="1900" max="2200" placeholder="Any year"></div>
+    <div class="field"><label for="rpYearTo">Year completed to</label><input type="number" id="rpYearTo" min="1900" max="2200" placeholder="Any year"></div>
+    <div class="field"><label for="rpUploadFrom">Upload date from</label><input type="date" id="rpUploadFrom"></div>
+    <div class="field"><label for="rpUploadTo">Upload date to</label><input type="date" id="rpUploadTo"></div>
+    <div class="field"><label for="rpAccess">Access level</label><select id="rpAccess">
+      <option value="">All access levels</option><option value="public">Public</option><option value="restricted">Restricted</option>
+    </select></div>
+    <div class="field"><label for="rpWorkStatus">Research status</label><select id="rpWorkStatus">
+      <option value="all">All statuses</option><option value="active">Active</option><option value="archived">Archived</option>
+    </select></div>
+  </div>
+  <div class="grid-2" id="reportRequestDateFields" style="display:none">
+    <div class="field"><label for="rpRequestFrom">Request submitted after</label><input type="date" id="rpRequestFrom"></div>
+    <div class="field"><label for="rpRequestTo">Request submitted before</label><input type="date" id="rpRequestTo"></div>
+  </div>
+  <p class="hint">Filters apply to this report only. Adviser reports remain limited to research they advise.</p>
+  <div class="actions"><button class="btn btn-ghost" onclick="resetReportFilters()">Clear filters</button>
+  <button class="btn btn-ghost" onclick="closeModals()">Cancel</button>
   <button class="btn btn-primary" onclick="runReport()">Download CSV</button></div></div></div>
 
 <div class="toast" id="toast" role="status">Done</div>`;
@@ -450,7 +543,7 @@ function showPage(id) {
   window.scrollTo({ top: 0 });
 
   ({
-    stats:    loadStats,
+    stats:    () => { loadStats(); loadRequestHistory(); },
     search:   renderResults,
     outputs:  renderOutputs,
     requests: loadRequests,
@@ -463,31 +556,98 @@ function openSidebar()  { document.getElementById('sidebar').classList.add('open
 function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('scrim').classList.remove('on'); }
 
 /* ------------------ LOOKUPS ------------------ */
+function groupedProgramOptions(programs, valueKey = 'id') {
+  const groups = new Map();
+  programs.forEach(program => {
+    const college = program.college || 'Other programs';
+    if (!groups.has(college)) groups.set(college, []);
+    groups.get(college).push(program);
+  });
+  return [...groups.entries()].map(([college, grouped]) =>
+    `<optgroup label="${esc(college)}">${grouped.map(program =>
+      `<option value="${esc(program[valueKey])}">${esc(program.code)} &mdash; ${esc(program.name)}</option>`
+    ).join('')}</optgroup>`
+  ).join('');
+}
+
+function programLabel(code, name) {
+  return name ? `${code} — ${name}` : code;
+}
+
+function collegeOptions(programs) {
+  const colleges = new Map();
+  programs.forEach(program => colleges.set(String(program.college_id), program.college));
+  return [...colleges.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+}
+
+function populateCollegeSelect(id) {
+  const select = document.getElementById(id);
+  if (!select) return;
+  const selected = select.value;
+  select.innerHTML = '<option value="">All colleges</option>' +
+    collegeOptions(LOOKUPS.programs).map(([collegeId, name]) =>
+      `<option value="${esc(collegeId)}">${esc(name)}</option>`
+    ).join('');
+  select.value = selected;
+}
+
+function populateFilteredProgramSelect(selectId, collegeId, preserve = true) {
+  const select = document.getElementById(selectId);
+  if (!select) return;
+  const selected = preserve ? select.value : '';
+  const programs = LOOKUPS.programs.filter(program =>
+    !collegeId || String(program.college_id) === String(collegeId)
+  );
+  select.innerHTML = '<option value="">All programs</option>' +
+    groupedProgramOptions(programs, 'id');
+  if (programs.some(program => String(program.id) === selected)) select.value = selected;
+}
+
+function dashboardCollegeChanged() {
+  populateFilteredProgramSelect('dashProgram', document.getElementById('dashCollege').value, false);
+  applyDashboardFilters();
+}
+
+function reportCollegeChanged() {
+  populateFilteredProgramSelect('rpProgram', document.getElementById('rpCollege').value, false);
+}
+
 async function loadLookups() {
   const d = await API.get('lookups.php');
   if (!d.ok) return;
   LOOKUPS = d;
   const fill = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
 
-  const progFilter = d.programs.map(p => `<option value="${esc(p.code)}">${esc(p.code)}</option>`).join('');
-  const progSelect = d.programs.map(p => `<option value="${p.id}">${esc(p.code)} &mdash; ${esc(p.name)}</option>`).join('');
+  populateCollegeSelect('dashCollege');
+  populateCollegeSelect('rpCollege');
+  populateFilteredProgramSelect('dashProgram', document.getElementById('dashCollege')?.value || '');
+  populateFilteredProgramSelect('rpProgram', document.getElementById('rpCollege')?.value || '');
+
+  const progFilter = groupedProgramOptions(d.programs, 'code');
+  const progSelect = groupedProgramOptions(d.programs, 'id');
 
   fill('fProgram', '<option value="">All programs</option>' + progFilter);
   fill('fYear',    '<option value="">All years</option>' + d.years.map(y => `<option>${y}</option>`).join(''));
   fill('fAgenda',  '<option value="">All research agenda</option>'
                    + d.agenda.map(a => `<option value="${esc(a.name)}">${esc(a.name)}</option>`).join(''));
 
-  fill('upProgram', progSelect);
+  fill('upProgram', '<option value="">Choose a program</option>' + progSelect);
   fill('edProgram', progSelect);
   const accountPrograms = SESSION.baseRole === 'program_head'
     ? d.programs.filter(p => Number(p.id) === Number(SESSION.progId))
     : d.programs;
-  fill('acProgram', accountPrograms.map(p =>
-    `<option value="${p.id}">${esc(p.code)} &mdash; ${esc(p.name)}</option>`
-  ).join(''));
+  fill('acProgram', '<option value="">Choose a program</option>'
+    + groupedProgramOptions(accountPrograms, 'id'));
   document.getElementById('acProgram').disabled = SESSION.baseRole === 'program_head';
   fill('upAgenda',  d.agenda.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join(''));
-  fill('clSection', d.sections.map(s => `<option value="${s.id}">${esc(s.code)}</option>`).join(''));
+  fill('clSection', '<option value="">Choose an existing section</option>'
+    + d.sections.map(s => `<option value="${s.id}">${esc(s.code)}</option>`).join(''));
+  fill('singleStudentSection', '<option value="">Choose a section</option>'
+    + d.sections.map(s => `<option value="${s.id}">${esc(s.code)}</option>`).join(''));
+  const isAdviser = ['class_adviser', 'technical_adviser'].includes(SESSION.role);
+  document.querySelectorAll('.adviser-section-fields').forEach(el => {
+    el.style.display = isAdviser ? 'block' : 'none';
+  });
 
   const y = new Date().getFullYear();
   fill('upYear', Array.from({ length: 7 }, (_, i) => `<option>${y - i}</option>`).join(''));
@@ -495,12 +655,19 @@ async function loadLookups() {
 
 /* ------------------ DASHBOARD ------------------ */
 async function loadStats() {
-  const d = await API.get('stats.php');
-  if (!d.ok) return;
+  const d = await API.get('stats.php', {
+    college_id: document.getElementById('dashCollege')?.value || '',
+    program_id: document.getElementById('dashProgram')?.value || '',
+    year_from: document.getElementById('dashYearFrom')?.value || '',
+    year_to: document.getElementById('dashYearTo')?.value || '',
+    access: document.getElementById('dashAccess')?.value || '',
+    work_status: document.getElementById('dashWorkStatus')?.value || 'active',
+  });
+  if (!d.ok) { toast(d.msg || 'Could not load analytics', 'err'); return; }
   const s = d.stats;
 
   setText('sTotal',    Number(s.total).toLocaleString());
-  setText('sTotalD',   `\u25B2 ${s.newThisMonth} this month`);
+  setText('sTotalD',   `${s.newThisMonth} uploaded this month`);
   setText('sSearch',   s.searchesWeek);
   setText('sSearchD',  s.searchDelta >= 0
     ? `\u25B2 ${s.searchDelta}% vs last week`
@@ -509,17 +676,34 @@ async function loadStats() {
   setText('sPendingD', s.stalePending ? `${s.stalePending} older than 3 days` : 'none overdue');
   setText('sSem',      s.semester);
 
-  const max = Math.max(1, ...d.byProgram.map(b => b.value));
-  document.getElementById('barsBox').innerHTML = d.byProgram.map((b, i) => `
-    <div class="bar${i % 2 ? ' alt' : ''}">
-      <span class="val">${b.value}</span>
-      <div class="fill" style="height:${Math.round((b.value / max) * 88) || 2}%"></div>
-      <span>${esc(b.label)}</span></div>`).join('');
+  const collegeGroups = new Map();
+  d.byProgram.forEach(program => {
+    if (!collegeGroups.has(program.college)) collegeGroups.set(program.college, []);
+    collegeGroups.get(program.college).push(program);
+  });
+  const maxProgramCount = Math.max(1, ...d.byProgram.map(program => program.value));
+  document.getElementById('barsBox').innerHTML = collegeGroups.size
+    ? [...collegeGroups.entries()].map(([college, programs]) => {
+        const collegeTotal = programs.reduce((sum, program) => sum + program.value, 0);
+        return `<details class="program-college">
+          <summary><span>${esc(college)}</span>
+            <span class="program-college-meta">${collegeTotal} output${collegeTotal === 1 ? '' : 's'}
+              <small>${programs.length} programs</small></span></summary>
+          <div class="program-college-list">${programs.map(program => `
+            <div class="program-stat">
+              <div class="program-stat-main"><strong>${esc(program.code)}</strong><span>${esc(program.name)}</span></div>
+              <b class="program-stat-count">${program.value}</b>
+              <div class="program-stat-track"><span style="width:${Math.round((program.value / maxProgramCount) * 100)}%"></span></div>
+            </div>`).join('')}
+          </div>
+        </details>`;
+      }).join('')
+    : '<p style="color:var(--muted);font-size:13px">No programs are configured yet.</p>';
 
   document.getElementById('trendBox').innerHTML = sparkline(d.trend);
 
   document.getElementById('topViewedBody').innerHTML = d.topViewed.length
-    ? d.topViewed.map(t => `<tr><td>${esc(t.title)}</td><td>${esc(t.program)}</td>
+    ? d.topViewed.map(t => `<tr><td>${esc(t.title)}</td><td>${esc(programLabel(t.program, t.programName))}</td>
         <td style="text-align:right"><span class="tag">${t.views}</span></td></tr>`).join('')
     : rowMsg(3, 'No views recorded yet.');
 
@@ -527,6 +711,74 @@ async function loadStats() {
     ? d.byAgenda.map(a => `<tr><td><span class="tag gold">${esc(a.label)}</span></td>
         <td style="text-align:right">${a.value}</td></tr>`).join('')
     : rowMsg(2, 'No agenda tags yet.');
+}
+
+function applyDashboardFilters() {
+  loadStats();
+  loadRequestHistory();
+}
+
+function clearDashboardFilters() {
+  document.getElementById('dashCollege').value = '';
+  populateFilteredProgramSelect('dashProgram', '', false);
+  document.getElementById('dashYearFrom').value = '';
+  document.getElementById('dashYearTo').value = '';
+  document.getElementById('dashAccess').value = '';
+  document.getElementById('dashWorkStatus').value = 'active';
+  document.getElementById('dashRequestFrom').value = '';
+  document.getElementById('dashRequestTo').value = '';
+  applyDashboardFilters();
+}
+
+async function loadRequestHistory() {
+  const body = document.getElementById('requestHistoryBody');
+  if (!body) return;
+  body.innerHTML = '<tr><td colspan="6" class="loading">Loading request history…</td></tr>';
+  const d = await API.get('request_history.php', {
+    college_id: document.getElementById('dashCollege')?.value || '',
+    program_id: document.getElementById('dashProgram')?.value || '',
+    year_from: document.getElementById('dashYearFrom')?.value || '',
+    year_to: document.getElementById('dashYearTo')?.value || '',
+    access: document.getElementById('dashAccess')?.value || '',
+    work_status: document.getElementById('dashWorkStatus')?.value || 'active',
+    request_from: document.getElementById('dashRequestFrom')?.value || '',
+    request_to: document.getElementById('dashRequestTo')?.value || '',
+  });
+  if (!d.ok) {
+    body.innerHTML = `<tr><td colspan="6" style="color:var(--muted)">${esc(d.msg || 'Request history is unavailable.')}</td></tr>`;
+    return;
+  }
+  body.innerHTML = d.results.length ? d.results.map(r => {
+    const tone = r.status === 'accepted' ? 'tag' : (r.status === 'rejected' ? 'tag red' : 'tag gold');
+    const status = r.status.charAt(0).toUpperCase() + r.status.slice(1);
+    const person = (name, email) => `<b>${esc(name || 'Unknown')}</b>${email ? `<div style="font-size:12px;color:var(--muted)">${esc(email)}</div>` : ''}`;
+    const decisionDetails = r.decidedAt
+      ? `<div>${esc(r.decidedAt)}</div>${r.decisionNote ? `<div style="font-size:12px;color:var(--muted)">Note: ${esc(r.decisionNote)}</div>` : ''}${r.accessExpires ? `<div style="font-size:12px;color:var(--muted)">Access until: ${esc(r.accessExpires)}</div>` : ''}`
+      : '<span style="color:var(--muted)">Awaiting decision</span>';
+    return `<tr>
+      <td><b>${esc(r.title)}</b><div style="font-size:12px;color:var(--muted)">Request #${r.id} · ${esc(r.purpose)}</div></td>
+      <td>${person(r.requester, r.requesterEmail)}</td>
+      <td>${person(r.sentTo, r.sentToEmail)}</td>
+      <td><span class="${tone}">${esc(status)}</span><div style="font-size:12px;color:var(--muted)">${esc(r.requestedAt)}</div></td>
+      <td>${decisionDetails}</td>
+      <td>${r.decider ? person(r.decider, r.deciderEmail) : '<span style="color:var(--muted)">&mdash;</span>'}</td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="6" style="color:var(--muted)">No view requests match these filters.</td></tr>';
+}
+
+function exportRequestHistory() {
+  const params = new URLSearchParams({
+    scope: 'requests',
+    college_id: document.getElementById('dashCollege')?.value || '',
+    program_id: document.getElementById('dashProgram')?.value || '',
+    year_from: document.getElementById('dashYearFrom')?.value || '',
+    year_to: document.getElementById('dashYearTo')?.value || '',
+    access: document.getElementById('dashAccess')?.value || '',
+    work_status: document.getElementById('dashWorkStatus')?.value || 'active',
+    request_from: document.getElementById('dashRequestFrom')?.value || '',
+    request_to: document.getElementById('dashRequestTo')?.value || '',
+  });
+  location.href = `api/report.php?${params.toString()}`;
 }
 
 function sparkline(values) {
@@ -580,7 +832,7 @@ function paperRow(p, similarity) {
   return `<div class="result">
     <h4><a href="#" onclick="openViewer(${p.id});return false">${esc(p.title)}</a>${m}</h4>
     <div class="meta"><span>${esc(p.authors || 'Author not listed')}</span><span>&middot;</span>
-      <span>${esc(p.program)} &middot; ${esc(p.year)}</span>${ag}${rb}</div>
+      <span>${esc(programLabel(p.program, p.programName))} &middot; ${esc(p.year)}</span>${ag}${rb}</div>
     <p class="result-abstract">${esc(abstractText)}</p>${fullAbstractLink}${act}</div>`;
 }
 
@@ -707,14 +959,15 @@ async function openViewer(id) {
   setText('vTitle', p.title);
   document.getElementById('vMeta').innerHTML =
     `<span class="tag grey">${esc(p.authors || 'Author not listed')}</span>
-     <span class="tag grey">${esc(p.program)} &middot; ${esc(p.year)}</span>
+     <span class="tag grey">${esc(programLabel(p.program, p.programName))} &middot; ${esc(p.year)}</span>
      ${p.agenda ? `<span class="tag gold">${esc(String(p.agenda).split(',')[0])}</span>` : ''}
      ${p.restricted ? '<span class="tag red">Restricted</span>' : ''}`;
   setText('vAbstract', ' ' + (p.abstract || 'No abstract on file.'));
   setText('vFile',  p.fileName);
   setText('vPages', [p.pages ? p.pages + ' pages' : null,
-                     p.ocrStatus === 'done' ? 'OCR indexed'
-                     : p.ocrStatus === 'pending' ? 'OCR pending' : null]
+                     p.ocrStatus === 'done' ? 'Text indexed'
+                     : p.ocrStatus === 'pending' ? 'OCR pending'
+                     : p.ocrStatus === 'failed' ? 'OCR failed' : null]
                     .filter(Boolean).join(' \u00B7 ') || 'Manuscript on file');
 
   const btn = document.getElementById('vOpenBtn');
@@ -803,7 +1056,7 @@ async function renderOutputs() {
     }
     return `<tr style="${o.archived ? 'opacity:.5' : ''}">
       <td>${esc(o.title)}</td>
-      <td style="white-space:nowrap">${esc(o.program)} &middot; ${esc(o.year)}</td>
+      <td>${esc(programLabel(o.program, o.programName))} &middot; ${esc(o.year)}</td>
       <td>${access}</td><td style="white-space:nowrap">${actions}</td></tr>`;
   }).join('') : rowMsg(4, 'No research outputs to manage yet.');
 }
@@ -962,6 +1215,7 @@ async function loadAccounts() {
   if (!d.ok) { tb.innerHTML = rowMsg(4, d.msg || 'Not available'); return; }
 
   document.getElementById('newAccountBtn').style.display = d.canCreate ? 'inline-flex' : 'none';
+  document.getElementById('singleStudentBtn').style.display = d.canImport ? 'inline-flex' : 'none';
   document.getElementById('classListBtn').style.display  = d.canImport ? 'inline-flex' : 'none';
   document.getElementById('facultyStatusBtn').style.display = d.canFacultyStatus ? 'inline-flex' : 'none';
   ACCOUNTS_CACHE = d.results;
@@ -979,9 +1233,7 @@ async function loadAccounts() {
   if (d.canFilterProgram) {
     const selected = programSelect.value;
     programSelect.innerHTML = '<option value="">All programs</option>' +
-      LOOKUPS.programs.map(p =>
-        `<option value="${p.id}">${esc(p.code)} &mdash; ${esc(p.name)}</option>`
-      ).join('') +
+      groupedProgramOptions(LOOKUPS.programs, 'id') +
       '<option value="__none__">No program / University-wide</option>';
     programSelect.value = selected;
   }
@@ -1013,18 +1265,21 @@ function renderAccounts() {
       actions += `<select style="padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:#fff;font-size:13px"
                     onchange="setStudentStatus(${u.id}, this.value)">${opts}</select> `;
     }
-    if (!isStudent) {
-      (d.grantable || []).forEach(rk => {
+    if (!isStudent && !u.isSelf) {
+      (u.manageableRoleKeys || []).forEach(rk => {
         const has = u.roleKeys.includes(rk);
         actions += `<button class="btn btn-ghost btn-sm"
           onclick="roleAction(${u.id},'${rk}','${has ? 'revoke' : 'grant'}')">
           ${has ? 'Revoke' : 'Grant'} ${ROLE_LABELS[rk]}</button> `;
       });
     }
+    if (u.canResetPassword) {
+      actions += `<button class="btn btn-ghost btn-sm" onclick="resetAccountPassword(${u.id})">Reset password</button> `;
+    }
 
     return `<tr><td>${esc(u.name)}<div style="font-size:12px;color:var(--faint)">${esc(u.email)}</div></td>
       <td>${esc(u.roles)}</td><td>${status}</td>
-      <td style="white-space:nowrap">${actions || '&mdash;'}</td></tr>`;
+      <td><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${actions || '&mdash;'}</div></td></tr>`;
   }).join('') : rowMsg(4, selectedProgram
     ? 'No accounts found for this program.'
     : 'No accounts to manage yet.');
@@ -1128,22 +1383,132 @@ async function createAccount() {
     loadAccounts();
   } else toast(d.msg, 'err');
 }
+function resetAccountPassword(userId) {
+  const user = ACCOUNTS_CACHE.find(account => account.id === userId);
+  if (!user) return;
+  openConfirm(`Reset ${user.name}'s password?`,
+    'A new temporary password will replace the current one. The user must change it at the next sign-in. The temporary password will be shown once and emailed if delivery is available.',
+    async () => {
+      closeModals();
+      const d = await API.post('accounts.php', { action: 'reset_password', user_id: userId });
+      if (!d.ok) { toast(d.msg, 'err'); return; }
+      setText('resetPasswordMessage', d.emailSent
+        ? 'The temporary password was also emailed to the account holder.'
+        : 'Email delivery failed. Give this temporary password to the account holder securely.');
+      document.getElementById('resetPasswordValue').value = d.temp_password || '';
+      openModal('resetPasswordModal');
+      await loadAccounts();
+    });
+}
+async function copyResetPassword() {
+  const input = document.getElementById('resetPasswordValue');
+  if (!input || !input.value) return;
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(input.value);
+    copied = true;
+  } catch (_) {
+    input.focus();
+    input.select();
+    copied = document.execCommand('copy');
+  }
+  toast(copied ? 'Temporary password copied' : 'Select the password and copy it manually', copied ? undefined : 'err');
+}
 function openAccountModal() {
   document.getElementById('accountCreateResult').style.display = 'none';
   setText('accountCreateMessage', '');
   setText('accountTempPassword', '');
   openModal('accountModal');
 }
+function openSingleStudentModal() {
+  ['singleStudentId', 'singleStudentName', 'singleStudentEmail'].forEach(id => {
+    document.getElementById(id).value = '';
+  });
+  document.getElementById('singleStudentSection').value = '';
+  ['singleStudentSubject', 'singleStudentSectionCode'].forEach(id => {
+    const field = document.getElementById(id);
+    if (field) field.value = '';
+  });
+  document.getElementById('singleStudentResult').style.display = 'none';
+  setText('singleStudentMessage', '');
+  setText('singleStudentTempPassword', '');
+  openModal('singleStudentModal');
+}
+
+function clearTypedSection(prefix) {
+  const subject = document.getElementById(`${prefix}Subject`);
+  const sectionCode = document.getElementById(`${prefix}SectionCode`);
+  if (subject) subject.value = '';
+  if (sectionCode) sectionCode.value = '';
+}
+
+function clearExistingSection(prefix) {
+  const selectId = prefix === 'cl' ? 'clSection' : 'singleStudentSection';
+  const select = document.getElementById(selectId);
+  if (select) select.value = '';
+}
+
+async function createSingleStudent() {
+  const sectionId = document.getElementById('singleStudentSection').value;
+  const subjectName = document.getElementById('singleStudentSubject')?.value.trim() || '';
+  const sectionCode = document.getElementById('singleStudentSectionCode')?.value.trim() || '';
+  const studentId = document.getElementById('singleStudentId').value.trim();
+  const name = document.getElementById('singleStudentName').value.trim();
+  const email = document.getElementById('singleStudentEmail').value.trim();
+  const hasTypedSection = Boolean(subjectName || sectionCode);
+  if ((!sectionId && !(subjectName && sectionCode)) || (sectionId && hasTypedSection)
+      || !studentId || !name || !email) {
+    toast('Enter the student details and choose an existing section or provide both subject and section letter.', 'err');
+    return;
+  }
+
+  const payload = {
+    student_id: studentId,
+    name,
+    email,
+  };
+  if (sectionId) payload.section_id = Number(sectionId);
+  else {
+    payload.subject_name = subjectName;
+    payload.section_code = sectionCode;
+  }
+  const d = await API.post('student.php', payload);
+  if (!d.ok) { toast(d.msg || 'Could not create the student account.', 'err'); return; }
+  await loadLookups();
+
+  if (d.emailSent) {
+    closeModals();
+    toast(d.msg);
+  } else {
+    document.getElementById('singleStudentResult').style.display = 'block';
+    setText('singleStudentMessage', d.msg);
+    setText('singleStudentTempPassword', d.temp_password);
+    toast(d.msg, 'err');
+  }
+  await loadAccounts();
+}
+
 async function uploadClassList() {
   const file  = document.getElementById('clFile').files[0];
   const secId = document.getElementById('clSection').value;
+  const subjectName = document.getElementById('clSubject')?.value.trim() || '';
+  const sectionCode = document.getElementById('clSectionCode')?.value.trim() || '';
+  const hasTypedSection = Boolean(subjectName || sectionCode);
   if (!file)  { toast('Choose a CSV file first', 'err'); return; }
-  if (!secId) { toast('Choose the section', 'err'); return; }
+  if ((!secId && !(subjectName && sectionCode)) || (secId && hasTypedSection)) {
+    toast('Choose an existing section or provide both subject and section letter.', 'err');
+    return;
+  }
   const fd = new FormData();
   fd.append('csv', file);
-  fd.append('sec_id', secId);
+  if (secId) fd.append('sec_id', secId);
+  else {
+    fd.append('subject_name', subjectName);
+    fd.append('section_code', sectionCode);
+  }
   const d = await API.form('class_list.php', fd);
   if (d.ok) closeModals();
+  if (d.ok) await loadLookups();
   toast(d.msg, d.ok && !d.emailFailures ? undefined : 'err');
   if (d.errors && d.errors.length) console.warn('Class list issues:', d.errors);
   loadAccounts();
@@ -1278,10 +1643,57 @@ async function confirmPasswordCode() {
 }
 
 /* ------------------ REPORT ------------------ */
+function updateReportScopeFields() {
+  const requestDates = document.getElementById('reportRequestDateFields');
+  if (requestDates) requestDates.style.display = document.getElementById('rpScope').value === 'requests' ? 'grid' : 'none';
+}
+
+function resetReportFilters() {
+  document.getElementById('rpScope').value = 'all';
+  document.getElementById('rpCollege').value = '';
+  populateFilteredProgramSelect('rpProgram', '', false);
+  ['rpYearFrom', 'rpYearTo', 'rpUploadFrom', 'rpUploadTo', 'rpRequestFrom', 'rpRequestTo']
+    .forEach(id => { document.getElementById(id).value = ''; });
+  document.getElementById('rpAccess').value = '';
+  document.getElementById('rpWorkStatus').value = 'all';
+  updateReportScopeFields();
+}
+
 function runReport() {
   const scope = document.getElementById('rpScope').value;
+  const yearFrom = document.getElementById('rpYearFrom').value;
+  const yearTo = document.getElementById('rpYearTo').value;
+  const uploadFrom = document.getElementById('rpUploadFrom').value;
+  const uploadTo = document.getElementById('rpUploadTo').value;
+  const requestFrom = document.getElementById('rpRequestFrom').value;
+  const requestTo = document.getElementById('rpRequestTo').value;
+  if (yearFrom && yearTo && Number(yearFrom) > Number(yearTo)) {
+    toast('The starting year must not be after the ending year.', 'err'); return;
+  }
+  if (uploadFrom && uploadTo && uploadFrom > uploadTo) {
+    toast('The upload start date must not be after the end date.', 'err'); return;
+  }
+  if (scope === 'requests' && requestFrom && requestTo && requestFrom > requestTo) {
+    toast('The request start date must not be after the end date.', 'err'); return;
+  }
+
+  const params = new URLSearchParams();
+  const values = {
+    scope,
+    college_id: document.getElementById('rpCollege').value,
+    program_id: document.getElementById('rpProgram').value,
+    year_from: yearFrom,
+    year_to: yearTo,
+    upload_from: uploadFrom,
+    upload_to: uploadTo,
+    access: document.getElementById('rpAccess').value,
+    work_status: document.getElementById('rpWorkStatus').value,
+    request_from: scope === 'requests' ? requestFrom : '',
+    request_to: scope === 'requests' ? requestTo : '',
+  };
+  Object.entries(values).forEach(([key, value]) => { if (value !== '') params.set(key, value); });
   closeModals();
-  location.href = `api/report.php?scope=${scope}`;
+  location.href = `api/report.php?${params.toString()}`;
   toast('Report generated \u2014 downloading');
 }
 
@@ -1299,12 +1711,28 @@ function toast(msg, type) {
   t._h = setTimeout(() => t.classList.remove('show'), 3400);
 }
 function openModal(id) { const m = document.getElementById(id); if (m) m.classList.add('open'); }
-function closeModals() { document.querySelectorAll('.modal-bg').forEach(m => m.classList.remove('open')); }
-function openConfirm(title, body, onYes) {
+function closeModals() {
+  document.querySelectorAll('.modal-bg').forEach(m => m.classList.remove('open'));
+  ['resetPasswordValue', 'singleStudentTempPassword'].forEach(id => {
+    const secret = document.getElementById(id);
+    if (!secret) return;
+    if (id === 'singleStudentTempPassword') secret.textContent = '';
+    else secret.value = '';
+  });
+}
+function openConfirm(title, body, onYes, confirmLabel = 'Confirm') {
   setText('confirmTitle', title);
   setText('confirmBody', body);
-  document.getElementById('confirmBtn').onclick = onYes;
+  const button = document.getElementById('confirmBtn');
+  button.textContent = confirmLabel;
+  button.onclick = onYes;
   openModal('confirmModal');
+}
+function confirmSignOut() {
+  openConfirm('Sign out?', 'Are you sure you want to sign out of SRAMS?', () => {
+    closeModals();
+    location.href = 'logout.php';
+  }, 'Sign out');
 }
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')

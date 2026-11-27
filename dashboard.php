@@ -29,7 +29,9 @@ requireLogin();
     <div class="sidebar-foot">
       <div class="avatar" id="avatarTxt"></div>
       <div class="who"><b id="whoName"></b><span id="whoRole"></span></div>
-      <button class="out" onclick="location.href='logout.php'" title="Sign out" aria-label="Sign out">&#9099;</button>
+      <button class="out" onclick="confirmSignOut()" title="Sign out" aria-label="Sign out">
+        <span aria-hidden="true">&#9099;</span><span>Sign out</span>
+      </button>
     </div>
   </aside>
   <div class="scrim" id="scrim" onclick="closeSidebar()"></div>

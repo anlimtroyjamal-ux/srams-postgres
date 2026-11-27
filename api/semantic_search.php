@@ -15,7 +15,7 @@ $agenda  = trim($_GET['agenda'] ?? '');
 $model   = SEMANTIC_MODEL_NAME;
 
 $sql = "SELECT rw.research_id, rw.research_title, rw.abstract, rw.keywords,
-               rw.year_completed, rw.access_status::text AS access_status, p.prog_code,
+               rw.year_completed, rw.access_status::text AS access_status, p.prog_code, p.prog_name,
                STRING_AGG(DISTINCT ra.agenda_title, ', ') AS agenda,
                STRING_AGG(DISTINCT au.author_name, ' · ') AS authors,
                re.chunk_text AS embedded_text, re.embedding
@@ -32,7 +32,7 @@ $params = [$model];
 if ($program !== '') { $sql .= " AND p.prog_code = ?";       $params[] = $program; }
 if ($year !== '')    { $sql .= " AND rw.year_completed = ?"; $params[] = (int) $year; }
 
-$sql .= " GROUP BY rw.research_id, p.prog_code, re.chunk_text, re.embedding";
+$sql .= " GROUP BY rw.research_id, p.prog_code, p.prog_name, re.chunk_text, re.embedding";
 if ($agenda !== '') {
     $sql .= " HAVING BOOL_OR(ra.agenda_title = ?)";
     $params[] = $agenda;
@@ -131,6 +131,7 @@ jsonResponse([
         'abstract'   => $r['abstract'],
         'authors'    => $r['authors'] ?? '',
         'program'    => $r['prog_code'],
+        'programName'=> $r['prog_name'],
         'year'       => (string) $r['year_completed'],
         'agenda'     => $r['agenda'] ?? '',
         'restricted' => $r['access_status'] === 'restricted',

@@ -10,7 +10,8 @@ if ($id <= 0) jsonResponse(['ok' => false, 'msg' => 'Missing research id'], 422)
 
 $stmt = $pdo->prepare(
     "SELECT rw.research_id, rw.research_title, rw.abstract, rw.keywords,
-            rw.year_completed, rw.access_status::text AS access_status, p.prog_code, p.prog_id,
+            rw.year_completed, rw.access_status::text AS access_status,
+            p.prog_code, p.prog_name, p.prog_id,
             f.file_name, f.page_count, f.ocr_status,
             STRING_AGG(DISTINCT ra.agenda_title, ', ') FILTER (WHERE ra.agenda_title IS NOT NULL) AS agenda,
             STRING_AGG(DISTINCT rt.agenda_id::text, ',') FILTER (WHERE rt.agenda_id IS NOT NULL) AS agenda_ids,
@@ -22,7 +23,8 @@ $stmt = $pdo->prepare(
      LEFT JOIN research_agenda ra     ON ra.agenda_id = rt.agenda_id
      LEFT JOIN research_author au     ON au.research_id = rw.research_id
      WHERE rw.research_id = ? AND rw.work_status = 'active'
-     GROUP BY rw.research_id, p.prog_code, p.prog_id, f.file_name, f.page_count, f.ocr_status"
+     GROUP BY rw.research_id, p.prog_code, p.prog_name, p.prog_id,
+              f.file_name, f.page_count, f.ocr_status"
 );
 $stmt->execute([$id]);
 $r = $stmt->fetch();
@@ -45,6 +47,7 @@ jsonResponse(['ok' => true, 'result' => [
     'keywords'   => $r['keywords'] ?? '',
     'authors'    => $r['authors'] ?? '',
     'program'    => $r['prog_code'],
+    'programName'=> $r['prog_name'],
     'progId'     => (int) $r['prog_id'],
     'year'       => (string) $r['year_completed'],
     'agenda'     => $r['agenda'] ?? '',

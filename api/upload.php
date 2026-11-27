@@ -15,15 +15,24 @@ function processUploadedFile(PDO $pdo, ?array $fileArr): int {
 
     $fileName = basename($fileArr['name']);
     $ext = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
-    $fileType = $fileArr['type'] ?? 'application/octet-stream';
+    $fileType = (new finfo(FILEINFO_MIME_TYPE))->file($fileArr['tmp_name']) ?: 'application/octet-stream';
     $fileSize = (int) $fileArr['size'];
     $fileSizeKb = max(1, (int) round($fileSize / 1024));
     $pageCount   = 1;
-    $isScanned   = false;
-    $ocrStatus   = 'pending';
+    $isScanned   = in_array($ext, ['jpg', 'jpeg', 'png'], true);
+    $ocrStatus   = in_array($ext, ['pdf', 'jpg', 'jpeg', 'png'], true) ? 'pending' : 'not_needed';
 
     if (!in_array($ext, ['pdf', 'docx', 'jpg', 'jpeg', 'png'], true)) {
         throw new RuntimeException('Upload a PDF, DOCX, JPG, or PNG manuscript.');
+    }
+    $expectedMime = [
+        'pdf'  => 'application/pdf',
+        'jpg'  => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'png'  => 'image/png',
+    ];
+    if (isset($expectedMime[$ext]) && $fileType !== $expectedMime[$ext]) {
+        throw new RuntimeException('The uploaded file contents do not match its extension.');
     }
     if ($fileSize > MAX_UPLOAD_MB * 1024 * 1024) {
         throw new RuntimeException('The manuscript exceeds the ' . MAX_UPLOAD_MB . ' MB upload limit.');

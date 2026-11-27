@@ -15,6 +15,18 @@ function grantable(): array {
     return $g;
 }
 
+function accountRoleRank(string $role): int {
+    return [
+        'student' => 1,
+        'faculty' => 2,
+        'class_adviser' => 3,
+        'technical_adviser' => 3,
+        'program_head' => 4,
+        'crp' => 4,
+        'librarian' => 5,
+    ][$role] ?? 0;
+}
+
 /* ---------------- LIST ---------------- */
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $g = grantable();
@@ -75,6 +87,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $rows = array_merge($rows, $st->fetchAll());
     }
 
+    // A program head can also have a faculty profile. Keep one dashboard row
+    // per login account and combine the profile details used for role display.
+    $accountsByUser = [];
+    foreach ($rows as $row) {
+        $userId = (int) $row['user_id'];
+        if (!isset($accountsByUser[$userId])) {
+            $accountsByUser[$userId] = $row;
+            continue;
+        }
+
+        $existing =& $accountsByUser[$userId];
+        foreach (['is_ca', 'is_ta', 'is_faculty'] as $flag) {
+            $existing[$flag] = filter_var($existing[$flag] ?? false, FILTER_VALIDATE_BOOLEAN)
+                || filter_var($row[$flag] ?? false, FILTER_VALIDATE_BOOLEAN);
+        }
+        foreach (['prog_id', 'prog_code', 'sec_code', 'stud_status'] as $detail) {
+            if (($existing[$detail] ?? null) === null && ($row[$detail] ?? null) !== null) {
+                $existing[$detail] = $row[$detail];
+            }
+        }
+        unset($existing);
+    }
+    $rows = array_values($accountsByUser);
+
+    $actorRoleRank = max(
+        accountRoleRank($_SESSION['role'] ?? 'student'),
+        accountRoleRank($_SESSION['base_role'] ?? 'student')
+    );
+    $actorUserId = (int) ($_SESSION['user_id'] ?? 0);
+
     jsonResponse([
         'ok'              => true,
         'grantable'       => $g,
@@ -86,7 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         'canFilterProgram'=> can('grant_admin'),
         'programId'       => $_SESSION['prog_id'] ?? null,
         'isProgramHead'   => ($_SESSION['base_role'] ?? '') === 'program_head',
-        'results'         => array_map(function ($r) {
+        'results'         => array_map(function ($r) use ($g, $actorRoleRank, $actorUserId) {
             $held = [];
             if ($r['user_role'] === 'librarian')    $held[] = 'librarian';
             if ($r['user_role'] === 'program_head') $held[] = 'program_head';
@@ -99,6 +141,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             $shown = $held ? implode(', ', array_map(fn($k) => $labels[$k], $held))
                            : ($labels[$r['user_role']] ?? $r['user_role']);
 
+            $targetRoles = array_merge([$r['user_role']], $held);
+            $targetRoleRank = max(array_map('accountRoleRank', $targetRoles));
+            $isSelf = (int) $r['user_id'] === $actorUserId;
+            $manageableRoleKeys = (!$isSelf && $actorRoleRank >= $targetRoleRank)
+                ? array_values(array_filter($g, fn($roleKey) => accountRoleRank($roleKey) >= $targetRoleRank))
+                : [];
+
             return [
                 'id'       => (int) $r['user_id'],
                 'name'     => $r['name'] . ($r['sec_code'] ? ' (' . $r['sec_code'] . ')' : ''),
@@ -106,10 +155,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 'roles'    => $shown,
                 'roleKeys' => $held,
                 'baseRole' => $r['user_role'],
+                'isSelf' => $isSelf,
+                'manageableRoleKeys' => $manageableRoleKeys,
                 'programId' => isset($r['prog_id']) ? (int) $r['prog_id'] : null,
                 'programCode' => $r['prog_code'] ?? null,
                 'accountStatus' => $r['acc_status'],
                 'isFaculty' => filter_var($r['is_faculty'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                'canResetPassword' => can('grant_admin')
+                    && (int) $r['user_id'] !== (int) ($_SESSION['user_id'] ?? 0),
                 'active'   => $r['acc_status'] === 'active',
                 'studentStatus' => $r['stud_status'],
             ];
@@ -177,6 +230,63 @@ case 'create_faculty':
         'temp_password'=>$emailSent ? null : $temp,
     ]);
 
+case 'reset_password':
+    requirePermission('grant_admin');
+    required($in, ['user_id']);
+
+    $target = (int) $in['user_id'];
+    if ($target <= 0 || $target === (int) $_SESSION['user_id']) {
+        jsonResponse(['ok'=>false,'msg'=>'Choose another valid account to reset'], 400);
+    }
+
+    $temp = bin2hex(random_bytes(12));
+    try {
+        $pdo->beginTransaction();
+        $account = $pdo->prepare(
+            "SELECT u.email, COALESCE(a.name, f.name, s.name, u.email) AS name
+             FROM app_user u
+             LEFT JOIN admin_head a ON a.user_id = u.user_id
+             LEFT JOIN faculty f ON f.user_id = u.user_id
+             LEFT JOIN student s ON s.user_id = u.user_id
+             WHERE u.user_id = ? AND (a.user_id IS NOT NULL OR f.user_id IS NOT NULL OR s.user_id IS NOT NULL)
+             FOR UPDATE OF u"
+        );
+        $account->execute([$target]);
+        $user = $account->fetch();
+        if (!$user) {
+            $pdo->rollBack();
+            jsonResponse(['ok'=>false,'msg'=>'Account not found'], 404);
+        }
+
+        $pdo->prepare(
+            "UPDATE app_user SET password = ?, must_change_pw = TRUE WHERE user_id = ?"
+        )->execute([password_hash($temp, PASSWORD_DEFAULT), $target]);
+        $pdo->prepare("DELETE FROM password_change_challenge WHERE user_id = ?")->execute([$target]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        jsonResponse(['ok'=>false,'msg'=>'Could not reset this account password'], 500);
+    }
+
+    logActivity($pdo, 'reset_account_password', 'user', $target);
+    $emailSent = notifyUser(
+        $pdo,
+        $target,
+        'Your SRAMS password was reset',
+        "Hello " . $user['name'] . ",\n\n"
+        . "An administrator reset your SRAMS password.\n"
+        . "Temporary password: {$temp}\n\n"
+        . "At your next sign-in, use this temporary password and change it immediately."
+    );
+    jsonResponse([
+        'ok'=>true,
+        'emailSent'=>$emailSent,
+        'msg'=>$emailSent
+            ? 'Password reset; a temporary password was emailed and is shown once below.'
+            : 'Password reset; email delivery failed, so the temporary password is shown once below.',
+        'temp_password'=>$temp,
+    ]);
+
 case 'grant':
 case 'revoke':
     required($in, ['user_id','role_key']);
@@ -187,6 +297,32 @@ case 'revoke':
     $target = (int) $in['user_id'];
     if ($target === (int) $_SESSION['user_id']) {
         jsonResponse(['ok'=>false,'msg'=>'You cannot change your own role'], 400);
+    }
+
+    $targetRole = $pdo->prepare(
+        "SELECT u.user_role::text AS base_role,
+                COALESCE(f.is_class_adviser, FALSE) AS is_ca,
+                COALESCE(f.is_technical_adviser, FALSE) AS is_ta
+         FROM app_user u LEFT JOIN faculty f ON f.user_id = u.user_id
+         WHERE u.user_id = ?"
+    );
+    $targetRole->execute([$target]);
+    $targetInfo = $targetRole->fetch();
+    if (!$targetInfo) jsonResponse(['ok'=>false,'msg'=>'User account not found'], 404);
+
+    $targetRoles = [$targetInfo['base_role']];
+    if (filter_var($targetInfo['is_ca'], FILTER_VALIDATE_BOOLEAN)) $targetRoles[] = 'class_adviser';
+    if (filter_var($targetInfo['is_ta'], FILTER_VALIDATE_BOOLEAN)) $targetRoles[] = 'technical_adviser';
+    $targetRoleRank = max(array_map('accountRoleRank', $targetRoles));
+    $actorRoleRank = max(
+        accountRoleRank($_SESSION['role'] ?? 'student'),
+        accountRoleRank($_SESSION['base_role'] ?? 'student')
+    );
+    if ($actorRoleRank < $targetRoleRank) {
+        jsonResponse(['ok'=>false,'msg'=>'You cannot manage role assignments for a user with a higher role.'], 403);
+    }
+    if (accountRoleRank($roleKey) < $targetRoleRank) {
+        jsonResponse(['ok'=>false,'msg'=>'You cannot grant or revoke a role below this user’s current role.'], 403);
     }
 
     if ($roleKey === 'class_adviser' || $roleKey === 'technical_adviser') {
