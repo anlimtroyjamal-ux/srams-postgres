@@ -91,7 +91,21 @@ if (empty($in['title']) && !empty($_POST['title'])) {
 
 $title = trim($in['title'] ?? $in['research_title'] ?? '');
 if ($title === '') {
-    jsonResponse(['ok' => false, 'msg' => 'Research title is required.'], 422);
+    jsonResponse(['ok' => false, 'msg' => 'Please enter a research title before uploading.'], 422);
+}
+
+$progId = filter_var(
+    $in['prog_id'] ?? $in['program'] ?? $in['program_id'] ?? null,
+    FILTER_VALIDATE_INT,
+    ['options' => ['min_range' => 1]]
+);
+if ($progId === false || $progId === null) {
+    jsonResponse(['ok' => false, 'msg' => 'Please choose a program before uploading.'], 422);
+}
+$programCheck = $pdo->prepare('SELECT 1 FROM program WHERE prog_id = ?');
+$programCheck->execute([$progId]);
+if (!$programCheck->fetchColumn()) {
+    jsonResponse(['ok' => false, 'msg' => 'Please choose a program from the available list.'], 422);
 }
 
 // Extract existing file_id if present, otherwise store every selected file.
@@ -181,8 +195,13 @@ if (!empty($_SESSION['user_id'])) {
 
 $accessRaw   = strtolower((string) ($in['access_status'] ?? $in['access_level'] ?? 'public'));
 $accessLevel = str_contains($accessRaw, 'restricted') ? 'restricted' : 'public';
+$agendaRaw = $in['agenda_ids'] ?? $in['agenda_id'] ?? $in['agenda'] ?? $_POST['agenda_ids'] ?? $_POST['agenda_id'] ?? $_POST['agenda'] ?? [];
+try {
+    $approvedAgendaIds = approvedAgendaIds($pdo, $agendaRaw);
+} catch (InvalidArgumentException $e) {
+    jsonResponse(['ok' => false, 'msg' => $e->getMessage()], 422);
+}
 
-$progId   = (int) ($in['prog_id'] ?? $in['program'] ?? $in['program_id'] ?? 1);
 $year     = (int) ($in['year'] ?? $in['year_completed'] ?? date('Y'));
 $abstract = trim($in['abstract'] ?? '');
 $keywords = trim($in['keywords'] ?? '');
@@ -237,8 +256,8 @@ try {
          )"
     );
     $insAuth = $pdo->prepare(
-        "INSERT INTO research_author (research_id, author_order, author_name, stud_id_no)
-         VALUES (?, ?, ?, ?)"
+        "INSERT INTO research_author (research_id, author_order, author_name, stud_id_no, author_user_id)
+         VALUES (?, ?, ?, ?, ?)"
     );
     $order = 1;
     foreach (array_unique(array_map('intval', $authorIds)) as $authorId) {
@@ -246,18 +265,14 @@ try {
         $authorLookup->execute([$authorId]);
         $author = $authorLookup->fetch();
         if (!$author) throw new RuntimeException('One of the selected authors is no longer an active user. Refresh the page and select them again.');
-        $insAuth->execute([$researchId, $order++, $author['name'], $author['stud_id_no']]);
+        $insAuth->execute([$researchId, $order++, $author['name'], $author['stud_id_no'], $author['user_id']]);
     }
 
     // Sync Agenda Tags
-    $agenda = $in['agenda_ids'] ?? $in['agenda_id'] ?? $in['agenda'] ?? $_POST['agenda_ids'] ?? $_POST['agenda_id'] ?? $_POST['agenda'] ?? null;
-    if (!empty($agenda)) {
-        $agendaIds = is_array($agenda) ? $agenda : [$agenda];
+    if ($approvedAgendaIds) {
         $insAgenda = $pdo->prepare("INSERT INTO research_agenda_tag (research_id, agenda_id) VALUES (?, ?)");
-        foreach ($agendaIds as $aId) {
-            if ((int)$aId > 0) {
-                $insAgenda->execute([$researchId, (int)$aId]);
-            }
+        foreach ($approvedAgendaIds as $agendaId) {
+            $insAgenda->execute([$researchId, $agendaId]);
         }
     }
 

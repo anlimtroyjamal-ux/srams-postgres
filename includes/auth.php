@@ -21,6 +21,9 @@ function effectiveRole(PDO $pdo, int $userId): string {
     $stmt->execute([$userId]);
     $r = $stmt->fetch();
     if (!$r) return 'student';
+    // CRP is a dedicated review role, even when the faculty member also has
+    // adviser flags on their faculty profile.
+    if ($r['user_role'] === 'crp') return 'crp';
     if (filter_var($r['is_class_adviser'], FILTER_VALIDATE_BOOLEAN))     return 'class_adviser';
     if (filter_var($r['is_technical_adviser'], FILTER_VALIDATE_BOOLEAN)) return 'technical_adviser';
     return $r['user_role'];
@@ -69,6 +72,33 @@ function requireLogin(): void {
         header('Location: index.php');
         exit;
     }
+
+    // Account deletion must also invalidate any sessions that were already open.
+    static $verifiedUserIds = [];
+    $userId = (int) $_SESSION['user_id'];
+    if (!isset($verifiedUserIds[$userId])) {
+        global $pdo;
+        $stmt = $pdo->prepare('SELECT 1 FROM app_user WHERE user_id = ?');
+        $stmt->execute([$userId]);
+        if (!$stmt->fetchColumn()) {
+            $_SESSION = [];
+            session_destroy();
+            if (isApiRequest()) {
+                http_response_code(401);
+                header('Content-Type: application/json');
+                echo json_encode(['ok' => false, 'msg' => 'This account no longer exists']);
+                exit;
+            }
+            header('Location: index.php');
+            exit;
+        }
+        $verifiedUserIds[$userId] = true;
+    }
+
+    // Role permissions may be changed by a migration or another admin while
+    // this session is open. Refresh them so newly granted permissions (such as
+    // CRP assignment) appear without requiring a fresh login.
+    $_SESSION['permissions'] = loadPermissions($GLOBALS['pdo'], (string) ($_SESSION['role'] ?? 'student'));
 }
 
 function can(string $key): bool {

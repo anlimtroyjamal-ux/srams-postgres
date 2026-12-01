@@ -31,7 +31,7 @@ jsonResponse([
          ORDER BY c.college_name, p.prog_code")->fetchAll(),
     'agenda' => $pdo->query(
         "SELECT agenda_id AS id, agenda_title AS name
-         FROM research_agenda WHERE agenda_status='active' ORDER BY agenda_title")->fetchAll(),
+         FROM research_agenda WHERE agenda_status='active' AND approval_status='approved' ORDER BY agenda_title")->fetchAll(),
     'years' => $pdo->query(
         "SELECT DISTINCT year_completed AS y FROM research_work
          WHERE work_status='active' ORDER BY y DESC")->fetchAll(PDO::FETCH_COLUMN),

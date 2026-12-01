@@ -72,5 +72,6 @@ jsonResponse([
         'year'       => (string) $r['year_completed'],
         'agenda'     => $r['agenda'] ?? '',
         'restricted' => $r['access_status'] === 'restricted',
+        'canOpen'    => canOpenFullText($pdo, (int) $r['research_id'], $r['access_status']),
     ], $rows),
 ]);

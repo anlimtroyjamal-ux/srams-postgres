@@ -16,7 +16,7 @@ $groups = [
     'account'  => [
         'grant_role', 'revoke_role', 'create_faculty', 'upload_class_list',
         'set_account_active', 'set_account_inactive', 'change_student_status', 'set_faculty_status',
-        'create_agenda', 'update_agenda', 'archive_agenda', 'restore_agenda',
+        'create_agenda', 'update_agenda', 'approve_agenda', 'deny_agenda', 'archive_agenda', 'restore_agenda',
         'login_success', 'login_failed', 'logout', 'change_password'
     ],
 ];
@@ -25,6 +25,10 @@ $filter   = $_GET['filter'] ?? 'all';
 $fromDate = trim($_GET['from'] ?? '');
 $toDate   = trim($_GET['to'] ?? '');
 $q        = trim($_GET['q'] ?? '');
+$weekOffset = filter_var($_GET['week_offset'] ?? 0, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 520]]);
+if ($weekOffset === false) jsonResponse(['ok'=>false, 'msg'=>'Choose a valid week'], 422);
+$weekStart = (new DateTimeImmutable('monday this week'))->modify('-' . $weekOffset . ' weeks');
+$nextWeekStart = $weekStart->modify('+1 week');
 
 $sql = "SELECT l.action, l.details, l.log_date,
                COALESCE(a.name, f.name, s.name, u.email, 'system') AS actor
@@ -59,18 +63,23 @@ if ($q !== '') {
     array_push($params, $like, $like, $like, $like, $like, $like);
 }
 
-$sql .= " ORDER BY l.log_date DESC LIMIT 150";
+$sql .= " AND l.log_date >= ? AND l.log_date < ?";
+$params[] = $weekStart->format('Y-m-d');
+$params[] = $nextWeekStart->format('Y-m-d');
+
+$sql .= " ORDER BY l.log_date DESC LIMIT 500";
 
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 
 $red  = ['restrict_research', 'archive_research', 'rejected_request',
          'login_failed', 'blocked_file_access', 'revoke_role', 'set_account_inactive'];
-$gold = ['create_agenda', 'update_agenda', 'archive_agenda', 'restore_agenda',
+$gold = ['create_agenda', 'update_agenda', 'approve_agenda', 'deny_agenda', 'archive_agenda', 'restore_agenda',
          'upload_class_list', 'grant_role', 'create_faculty', 'change_password'];
 
-jsonResponse(['ok'=>true, 'results' => array_map(fn($r) => [
+jsonResponse(['ok'=>true, 'weekStart'=>$weekStart->format('Y-m-d'), 'results' => array_map(fn($r) => [
     'time'  => date('M j · h:i A', strtotime($r['log_date'])),
+    'date'  => date('Y-m-d', strtotime($r['log_date'])),
     'dot'   => in_array($r['action'], $red, true) ? 'red'
              : (in_array($r['action'], $gold, true) ? 'gold' : ''),
     'actor' => $r['actor'],

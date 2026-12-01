@@ -73,6 +73,14 @@ switch ($action) {
 case 'update':
     requirePermission('update_research');
     required($in, ['title']);
+    $normalizedAgendaIds = null;
+    if (isset($in['agenda_ids'])) {
+        try {
+            $normalizedAgendaIds = approvedAgendaIds($pdo, (array) $in['agenda_ids']);
+        } catch (InvalidArgumentException $e) {
+            jsonResponse(['ok'=>false,'msg'=>$e->getMessage()], 422);
+        }
+    }
     $pdo->prepare(
         "UPDATE research_work
          SET research_title = ?, abstract = ?, keywords = ?, year_completed = ?,
@@ -85,7 +93,7 @@ case 'update':
         $_SESSION['user_id'], $id,
     ]);
     if (isset($in['authors']))    syncAuthors($pdo, $id, (string) $in['authors']);
-    if (isset($in['agenda_ids'])) syncAgendaTags($pdo, $id, (array) $in['agenda_ids']);
+    if ($normalizedAgendaIds !== null) syncAgendaTags($pdo, $id, $normalizedAgendaIds);
     logActivity($pdo, 'update_research', 'research_work', $id, trim($in['title']));
     jsonResponse(['ok'=>true,'msg'=>'Research information updated']);
 

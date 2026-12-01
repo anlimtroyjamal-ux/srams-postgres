@@ -132,7 +132,11 @@ CREATE TABLE research_agenda (
   agenda_desc   VARCHAR(255) NULL,
   upload_date   TIMESTAMPTZ DEFAULT NOW(),
   admin_id_no   VARCHAR(20) NULL REFERENCES admin_head(admin_id_no),
-  agenda_status agenda_stat_t DEFAULT 'active'
+  agenda_status agenda_stat_t DEFAULT 'active',
+  approval_status VARCHAR(20) NOT NULL DEFAULT 'approved'
+    CHECK (approval_status IN ('pending','approved','denied')),
+  reviewed_by INT NULL REFERENCES app_user(user_id),
+  reviewed_at TIMESTAMPTZ NULL
 );
 
 -- ------------------------------------------------------------
@@ -236,6 +240,7 @@ CREATE TABLE research_author (
   author_order SMALLINT NOT NULL,
   author_name  VARCHAR(120) NOT NULL,
   stud_id_no   VARCHAR(20) NULL REFERENCES student(stud_id_no),
+  author_user_id INT NULL REFERENCES app_user(user_id) ON DELETE SET NULL,
   PRIMARY KEY (research_id, author_order)
 );
 
@@ -356,8 +361,10 @@ INSERT INTO permission (permission_key, description) VALUES
  ('search_semantic',        'Use the intelligent search tool'),
  ('view_agenda',            'View research agenda tags'),
  ('manage_agenda',          'Create or update research agenda tags'),
+ ('review_agenda',          'Review, approve, or deny research agenda tags'),
  ('archive_agenda',         'Archive outdated research agenda tags'),
  ('grant_admin',            'Grant or revoke admin role'),
+ ('grant_crp',              'Grant or revoke the CRP role'),
  ('grant_program_head',     'Grant or revoke the program head role'),
  ('grant_class_adviser',    'Grant or revoke class adviser role'),
  ('grant_technical_adviser','Grant or revoke technical advisers'),
@@ -373,6 +380,7 @@ INSERT INTO role_permission (user_role, permission_key) VALUES
  -- Librarian (Admin)
  ('librarian','archive_research'),('librarian','grant_admin'),
  ('librarian','grant_program_head'),('librarian','create_faculty'),
+ ('librarian','grant_crp'),
  ('librarian','view_agenda'),('librarian','manage_agenda'),
  ('librarian','archive_agenda'),
  ('librarian','view_logs'),('librarian','view_dashboard'),
@@ -409,7 +417,7 @@ INSERT INTO role_permission (user_role, permission_key) VALUES
  ('student','search_keyword'),('student','filter_results'),('student','search_semantic'),
  ('student','view_research'),('student','request_view'),('student','change_password'),
  -- Center for Research and Publications
- ('crp','view_agenda'),('crp','view_dashboard'),('crp','change_password');
+ ('crp','view_agenda'),('crp','review_agenda'),('crp','view_dashboard'),('crp','change_password');
 
 INSERT INTO college (college_name) VALUES
  ('College of Arts and Sciences'),

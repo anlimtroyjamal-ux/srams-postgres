@@ -189,7 +189,7 @@ upload: `<section class="page" id="page-upload">
   <div class="page-head"><div><h2>Upload research output</h2><p>Add a softcopy or scanned manuscript to the archive</p></div></div>
   <div class="card">
     <input type="file" id="upFile" accept=".pdf,.docx,.jpg,.jpeg,.png" style="display:none" multiple onchange="fileChosen()">
-    <div class="upload-zone" id="uploadZone" onclick="document.getElementById('upFile').click()">
+    <div class="upload-zone" id="uploadZone" onclick="document.getElementById('upFile').click()" ondragover="event.preventDefault()" ondrop="event.preventDefault();fileDropped(event)">
       <div class="icon">&#8679;</div>
       <div class="big" id="uploadZoneTxt">Click to choose one or more PDF, DOCX, or scanned files</div>
       <small>Scans are queued for OCR so their text becomes searchable</small>
@@ -201,7 +201,7 @@ upload: `<section class="page" id="page-upload">
         <div id="upAuthorOptions" class="upload-author-options" role="listbox" aria-label="Available user authors"></div>
         <div id="upSelectedAuthors" class="upload-author-selected"></div>
         <div class="hint">Search and select authors in the order printed on the manuscript</div></div>
-      <div class="field"><label>Program</label><select id="upProgram"></select></div>
+      <div class="field"><label for="upProgram">Program</label><select id="upProgram" required></select></div>
       <div class="field"><label>Year completed</label><select id="upYear"></select></div>
       <div class="field"><label>Research agenda</label><select id="upAgenda"></select></div>
       <div class="field"><label>Access level</label><select id="upAccess">
@@ -214,7 +214,7 @@ upload: `<section class="page" id="page-upload">
       <img id="uploadQrImg" src="" alt="QR code containing the research abstract text" onclick="showQrPreview(this.src, document.getElementById('upTitle').value)" style="width:220px;height:220px;object-fit:contain;border-radius:10px;background:white;border:1px solid var(--line);display:none;cursor:zoom-in">
       <div>
         <div id="uploadQrTitle" style="font-weight:700;margin-bottom:6px">Offline text QR code</div>
-        <div style="color:var(--muted);font-size:13px;line-height:1.5">Contains only the abstract as plain text, not a website link. Scan offline; click the code to enlarge it.</div>
+        <div style="color:var(--muted);font-size:13px;line-height:1.5">Contains the research title and abstract as plain text, not a website link. Scan offline; click the code to enlarge it.</div>
         <div id="uploadQrError" style="display:none;color:var(--red);font-size:13px;margin-top:8px"></div>
       </div>
     </div>
@@ -247,7 +247,7 @@ agenda: `<section class="page" id="page-agenda">
     <button class="btn btn-primary btn-sm" id="newAgendaBtn" onclick="openAgendaModal()">+ New agenda tag</button>
   </div>
   <div class="card"><table>
-    <thead><tr><th>Agenda</th><th>Description</th><th>Tagged</th><th>Created</th><th>Status</th><th class="ag-actions">Actions</th></tr></thead>
+    <thead><tr><th>Agenda</th><th>Description</th><th>Submitted by</th><th>Tagged</th><th>Created</th><th>Status</th><th class="ag-actions">Actions</th></tr></thead>
     <tbody id="agendaBody"></tbody></table></div>
 </section>`,
 
@@ -282,6 +282,13 @@ logs: `<section class="page" id="page-logs">
       <button data-f="research" onclick="filterLogs(this)">Research</button>
       <button data-f="access"   onclick="filterLogs(this)">Access</button>
       <button data-f="account"  onclick="filterLogs(this)">Accounts</button>
+    </div>
+    <div class="log-search-controls">
+      <div class="field" style="margin:0"><label for="logSearch">Search activity</label><input id="logSearch" name="activity_search_term" type="search" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="Actor, action, email, or details" onkeydown="if(event.key==='Enter')searchLogs()"></div>
+      <div class="field" style="margin:0"><label for="logFrom">From</label><input id="logFrom" type="date"></div>
+      <div class="field" style="margin:0"><label for="logTo">To</label><input id="logTo" type="date"></div>
+      <button class="btn btn-primary btn-sm" onclick="searchLogs()">Search</button>
+      <button class="btn btn-ghost btn-sm" onclick="clearLogSearch()">Clear</button>
     </div>
     <div id="logsBody"></div>
   </div>
@@ -319,7 +326,7 @@ const MODALS = `
 
 <div class="modal-bg" id="qrPreviewModal" onclick="if(event.target === this) closeModals()"><div class="modal qr-preview-modal">
   <h3 id="qrPreviewTitle">Scan abstract</h3>
-  <p>Point a QR reader at this enlarged code. It contains only the abstract as plain text, not a website URL.</p>
+  <p>Point a QR reader at this enlarged code. It contains the research title and abstract as plain text, not a website URL.</p>
   <img id="qrPreviewImg" src="" alt="Enlarged offline abstract QR code">
   <div class="actions"><button class="btn btn-ghost" onclick="closeModals()">Close</button></div>
 </div></div>
@@ -363,8 +370,15 @@ const MODALS = `
     <div class="field"><label>Faculty ID number</label><input type="text" id="acIdNo" placeholder="FAC-0123"></div>
     <div class="field"><label>Program</label><select id="acProgram"></select></div>
   </div>
-  <div class="field"><label>Full name</label><input type="text" id="acName" placeholder="Surname, First name"></div>
-  <div class="field"><label>Institutional email</label><input type="email" id="acEmail" placeholder="name@hnu.edu.ph"></div>
+  <div class="field"><label for="acFirstName">First name</label><input type="text" id="acFirstName" maxlength="60" required placeholder="First name"></div>
+  <div class="grid-2">
+    <div class="field"><label for="acMiddleInitial">Middle initial <span class="hint" style="display:inline">(optional)</span></label><input type="text" id="acMiddleInitial" maxlength="2" placeholder="M."></div>
+    <div class="field"><label for="acLastName">Last name</label><input type="text" id="acLastName" maxlength="60" required placeholder="Last name"></div>
+  </div>
+  <div class="field"><label for="acEmail">Institutional email</label>
+    <div style="display:flex;align-items:center;gap:8px"><input type="text" id="acEmail" maxlength="64" required autocomplete="off" placeholder="username" style="flex:1;min-width:0">
+      <span style="white-space:nowrap;color:var(--muted)">@hnu.edu.ph</span></div>
+  </div>
   <div id="accountCreateResult" style="display:none;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:8px">
     <p id="accountCreateMessage" style="margin:0 0 8px"></p>
     <strong>Temporary password: <code id="accountTempPassword" style="user-select:all"></code></strong>
@@ -824,14 +838,12 @@ function debouncedSearch() {
 
 function paperRow(p, similarity) {
   const rb  = p.restricted ? ' <span class="tag red">Restricted</span>' : '';
-  const act = p.restricted
+  const act = p.restricted && !p.canOpen
     ? `<button class="btn btn-ghost btn-sm" style="margin-top:9px" onclick="openRequest(${p.id})">Request to view</button>` : '';
   const m   = similarity != null ? `<span class="match">Similarity ${similarity}</span>` : '';
   const ag  = p.agenda ? `<span class="tag gold">${esc(String(p.agenda).split(',')[0])}</span>` : '';
   const abstract = p.abstract || 'No abstract on file.';
-  const abstractText = p.restricted
-    ? 'Full text is restricted by the adviser. Submit a view request to read the complete manuscript.'
-    : abstract;
+  const abstractText = abstract;
   const fullAbstractLink = !p.restricted && abstract.length > 240
     ? `<a class="result-abstract-link" href="#" onclick="openViewer(${p.id});return false">Read full abstract</a>` : '';
   return `<div class="result">
@@ -924,6 +936,7 @@ async function renderResults() {
   box.innerHTML = d.count
     ? d.results.map(p => {
         const qrHtml = p.abstract ? `<div class="result-qr">
+          <strong class="result-qr-title">${esc(p.title)}</strong>
           <button type="button" class="result-qr-button" onclick="openResultQr(${p.id})" aria-label="Enlarge QR code for ${esc(p.title)}">
             <img data-qr-id="${p.id}" alt="Offline text QR code for ${esc(p.title)}">
           </button>
@@ -931,9 +944,9 @@ async function renderResults() {
           <span role="status"></span>
         </div>` : '';
         return `
-          <div class="result-item" style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;">
-            <div style="flex:1">${paperRow(p, semantic ? Number(p.similarity).toFixed(2) : null)}</div>
-            ${qrHtml ? `<div style="padding-top:6px;">${qrHtml}</div>` : ''}
+          <div class="result-item">
+            <div class="result-item-main">${paperRow(p, semantic ? Number(p.similarity).toFixed(2) : null)}</div>
+            ${qrHtml ? `<div class="result-qr-wrap">${qrHtml}</div>` : ''}
           </div>`;
       }).join('')
     : emptyBox('No matching research outputs',
@@ -1130,14 +1143,16 @@ async function renderAgenda() {
   const tb = document.getElementById('agendaBody');
   if (!tb) return;
   const d = await API.get('agenda.php');
-  if (!d.ok) { tb.innerHTML = rowMsg(6, d.msg || 'Not available'); return; }
+  if (!d.ok) { tb.innerHTML = rowMsg(7, d.msg || 'Not available'); return; }
   AGENDA_CACHE = d.results;
 
   document.getElementById('newAgendaBtn').style.display = d.editable ? 'inline-flex' : 'none';
   document.getElementById('agendaArchiveFilterWrap').style.display = d.canArchive ? 'block' : 'none';
   setText('agendaSub', d.editable
-    ? 'Create and update research agendas. Agendas can be archived after 10 years.'
-    : 'Institutional research priorities (view only for your role)');
+    ? 'Submit or update agenda tags. Changes must be approved by CRP before they can be used.'
+    : d.canReview
+      ? 'Review agenda tags submitted by program heads. Approve them for use or deny them for revision.'
+      : 'Institutional research priorities (view only for your role)');
 
   const filter = document.getElementById('agendaArchiveFilter').value;
   const displayed = d.results.filter(t => {
@@ -1147,6 +1162,10 @@ async function renderAgenda() {
   });
   tb.innerHTML = displayed.length ? displayed.map(t => {
     const actions = [
+      t.approvalStatus === 'pending' && d.canReview
+        ? `<button class="btn btn-primary btn-sm" onclick="confirmAgendaReview('approve',${t.id})">Approve</button>
+           <button class="btn btn-danger btn-sm" onclick="confirmAgendaReview('deny',${t.id})">Deny</button>`
+        : '',
       t.active && d.editable
         ? `<button class="btn btn-ghost btn-sm" onclick="openAgendaModal(${t.id})">Update</button>`
         : '',
@@ -1163,12 +1182,20 @@ async function renderAgenda() {
     const created = t.createdAt
       ? new Date(t.createdAt).toLocaleDateString()
       : 'Unknown';
+    const statusLabel = !t.active ? 'Archived'
+      : t.approvalStatus === 'pending' ? 'Pending CRP approval'
+      : t.approvalStatus === 'denied' ? 'Denied'
+      : 'Approved';
+    const statusClass = !t.active ? 'grey'
+      : t.approvalStatus === 'pending' ? 'gold'
+      : t.approvalStatus === 'denied' ? 'red' : '';
     return `<tr style="${t.active ? '' : 'opacity:.55'}">
-      <td><span class="tag ${t.active ? 'gold' : 'grey'}">${esc(t.name)}</span></td>
-      <td style="color:var(--muted)">${esc(t.desc)}</td><td>${t.count}</td><td>${esc(created)}</td>
-      <td><span class="tag ${t.active ? '' : 'grey'}">${t.active ? 'Active' : 'Archived'}</span></td>
+      <td><span class="tag ${statusClass}">${esc(t.name)}</span></td>
+      <td style="color:var(--muted)">${esc(t.desc)}</td><td>${esc(t.submittedBy || '—')}</td>
+      <td>${t.count}</td><td>${esc(created)}</td>
+      <td><span class="tag ${statusClass}">${statusLabel}</span></td>
       <td class="ag-actions" style="white-space:nowrap">${actions || '&mdash;'}</td></tr>`;
-  }).join('') : rowMsg(6, filter === 'eligible'
+  }).join('') : rowMsg(7, filter === 'eligible'
     ? 'No research agendas older than 10 years are eligible to archive.'
     : filter === 'archived' ? 'No archived research agendas.' : 'No research agendas have been created yet.');
 }
@@ -1209,12 +1236,24 @@ function confirmAgendaArchive(id) {
     `\u201C${t ? t.name : 'This tag'}\u201D will no longer be selectable for new uploads. Works already tagged keep it.`,
     async () => { closeModals(); await agendaAction('archive', id); });
 }
+function confirmAgendaReview(action, id) {
+  const tag = AGENDA_CACHE.find(x => x.id === id);
+  if (!tag || !['approve', 'deny'].includes(action)) return;
+  const approving = action === 'approve';
+  openConfirm(`${approving ? 'Approve' : 'Deny'} “${tag.name}”?`,
+    approving
+      ? 'This agenda tag will become available for new research outputs.'
+      : 'This agenda tag will remain unavailable. The program head can update and resubmit it; if it is not resubmitted, the denied tag is discarded after 24 hours.',
+    async () => { closeModals(); await agendaAction(action, id); },
+    approving ? 'Approve agenda' : 'Deny agenda');
+}
 
 /* ------------------ ACCOUNTS ------------------ */
 let ACCOUNTS_CACHE = [];
 let ACCOUNT_PERMISSIONS = {};
 const ROLE_LABELS = {
   librarian: 'Admin', program_head: 'Program Head',
+  crp: 'CRP',
   class_adviser: 'Class Adviser', technical_adviser: 'Technical Adviser',
 };
 
@@ -1285,6 +1324,9 @@ function renderAccounts() {
     }
     if (u.canResetPassword) {
       actions += `<button class="btn btn-ghost btn-sm" onclick="resetAccountPassword(${u.id})">Reset password</button> `;
+    }
+    if (d.canDeleteAccount && !u.isSelf) {
+      actions += `<button class="btn btn-danger btn-sm" onclick="deleteAccount(${u.id})">Delete account</button> `;
     }
 
     return `<tr><td>${esc(u.name)}<div style="font-size:12px;color:var(--faint)">${esc(u.email)}</div></td>
@@ -1373,11 +1415,23 @@ async function setStudentStatus(userId, status) {
   toast(d.msg, d.ok && d.emailSent !== false ? undefined : 'err');
 }
 async function createAccount() {
+  const emailInput = document.getElementById('acEmail');
+  const localOrFullEmail = emailInput.value.trim();
+  const email = localOrFullEmail.endsWith('@')
+    ? `${localOrFullEmail}hnu.edu.ph`
+    : (localOrFullEmail.includes('@') ? localOrFullEmail : `${localOrFullEmail}@hnu.edu.ph`);
+  if (!email.toLowerCase().endsWith('@hnu.edu.ph')) {
+    toast('Use an institutional email ending in @hnu.edu.ph', 'err');
+    emailInput.focus();
+    return;
+  }
   const d = await API.post('accounts.php', {
     action:    'create_faculty',
     fac_id_no: document.getElementById('acIdNo').value.trim(),
-    name:      document.getElementById('acName').value.trim(),
-    email:     document.getElementById('acEmail').value.trim(),
+    first_name:      document.getElementById('acFirstName').value.trim(),
+    middle_initial: document.getElementById('acMiddleInitial').value.trim(),
+    last_name:       document.getElementById('acLastName').value.trim(),
+    email,
     prog_id:   +document.getElementById('acProgram').value,
   });
   if (d.ok) {
@@ -1410,6 +1464,19 @@ function resetAccountPassword(userId) {
       await loadAccounts();
     });
 }
+
+function deleteAccount(userId) {
+  const user = ACCOUNTS_CACHE.find(account => account.id === userId);
+  if (!user) return;
+  openConfirm(`Are you sure you want to permanently delete ${user.name}'s account?`,
+    'This cannot be undone. The sign-in account will be removed, while audit history is retained without the account link. Accounts still tied to research, advising, or request records cannot be deleted until those records are reassigned.',
+    async () => {
+      closeModals();
+      const d = await API.post('accounts.php', { action: 'delete', user_id: userId });
+      toast(d.msg, d.ok ? undefined : 'err');
+      if (d.ok) await loadAccounts();
+    }, 'Permanently delete');
+}
 async function copyResetPassword() {
   const input = document.getElementById('resetPasswordValue');
   if (!input || !input.value) return;
@@ -1425,6 +1492,9 @@ async function copyResetPassword() {
   toast(copied ? 'Temporary password copied' : 'Select the password and copy it manually', copied ? undefined : 'err');
 }
 function openAccountModal() {
+  ['acIdNo', 'acFirstName', 'acMiddleInitial', 'acLastName', 'acEmail'].forEach(id => {
+    document.getElementById(id).value = '';
+  });
   document.getElementById('accountCreateResult').style.display = 'none';
   setText('accountCreateMessage', '');
   setText('accountTempPassword', '');
@@ -1525,12 +1595,26 @@ async function uploadClassList() {
 }
 
 /* ------------------ UPLOAD ------------------ */
+let UPLOAD_FILES_SELECTED = [];
+function addUploadFiles(files) {
+  const seen = new Set(UPLOAD_FILES_SELECTED.map(file => `${file.name}:${file.size}:${file.lastModified}`));
+  for (const file of files) {
+    const key = `${file.name}:${file.size}:${file.lastModified}`;
+    if (!seen.has(key)) { UPLOAD_FILES_SELECTED.push(file); seen.add(key); }
+  }
+  const totalKb = Math.round(UPLOAD_FILES_SELECTED.reduce((sum, file) => sum + file.size, 0) / 1024);
+  setText('uploadZoneTxt', `${UPLOAD_FILES_SELECTED.length} file${UPLOAD_FILES_SELECTED.length === 1 ? '' : 's'} selected \u2713 (${totalKb} KB total): ${UPLOAD_FILES_SELECTED.map(f => f.name).join(', ')}`);
+  document.getElementById('uploadZone').style.borderColor = 'var(--green)';
+}
 function fileChosen() {
   const files = [...document.getElementById('upFile').files];
   if (!files.length) return;
-  const totalKb = Math.round(files.reduce((sum, file) => sum + file.size, 0) / 1024);
-  setText('uploadZoneTxt', `${files.length} file${files.length === 1 ? '' : 's'} attached \u2713 (${totalKb} KB total): ${files.map(f => f.name).join(', ')}`);
-  document.getElementById('uploadZone').style.borderColor = 'var(--green)';
+  addUploadFiles(files);
+  document.getElementById('upFile').value = '';
+}
+function fileDropped(event) {
+  const files = [...(event.dataTransfer?.files || [])];
+  if (files.length) addUploadFiles(files);
 }
 function renderUploadAuthorOptions() {
   const options = document.getElementById('upAuthorOptions');
@@ -1558,10 +1642,22 @@ function removeUploadAuthor(id) {
   renderUploadAuthorOptions();
 }
 async function submitUpload() {
-  const files = [...document.getElementById('upFile').files];
-  if (!files.length) { toast('Attach at least one manuscript file first', 'err'); return; }
+  const files = UPLOAD_FILES_SELECTED;
   const title = document.getElementById('upTitle').value.trim();
-  if (!title) { toast('Research title is required', 'err'); return; }
+  const programId = document.getElementById('upProgram').value;
+  const missing = [];
+  if (!files.length) missing.push('add at least one file');
+  if (!title) missing.push('enter a research title');
+  if (!programId) missing.push('choose a program');
+  if (missing.length) {
+    const details = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(', ')} and ${missing.at(-1)}`;
+    toast(`Before uploading, please ${details}.`, 'err');
+    if (!programId) document.getElementById('upProgram').focus();
+    else if (!title) document.getElementById('upTitle').focus();
+    return;
+  }
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  if (totalBytes > 128 * 1024 * 1024) { toast('The selected files exceed the 128 MB total upload limit', 'err'); return; }
 
   const btn = document.getElementById('upBtn');
   btn.disabled = true; btn.textContent = 'Uploading\u2026';
@@ -1570,7 +1666,7 @@ async function submitUpload() {
   files.forEach(file => fd.append('files[]', file));
   fd.append('title', title);
   UPLOAD_AUTHORS_SELECTED.forEach(author => fd.append('author_user_ids[]', author.id));
-  fd.append('prog_id',       document.getElementById('upProgram').value);
+  fd.append('prog_id',       programId);
   fd.append('year',          document.getElementById('upYear').value);
   fd.append('access_status', document.getElementById('upAccess').value);
   fd.append('abstract',      document.getElementById('upAbstract').value.trim());
@@ -1610,6 +1706,7 @@ async function submitUpload() {
     UPLOAD_AUTHORS_SELECTED = [];
     renderUploadAuthorOptions();
     document.getElementById('upFile').value = '';
+    UPLOAD_FILES_SELECTED = [];
     setText('uploadZoneTxt', 'Click to choose one or more PDF, DOCX, or scanned files');
     document.getElementById('uploadZone').style.borderColor = '';
     loadLookups();
@@ -1617,22 +1714,58 @@ async function submitUpload() {
 }
 
 /* ------------------ ACTIVITY LOGS ------------------ */
-async function renderLogs(filter) {
+let LOG_WEEK_OFFSET = 0;
+async function renderLogs(filter, weekOffset = 0) {
   const el = document.getElementById('logsBody');
   if (!el) return;
+  LOG_WEEK_OFFSET = weekOffset;
   el.innerHTML = '<p class="loading">Loading\u2026</p>';
-  const d = await API.get('logs.php', { filter });
+  const d = await API.get('logs.php', {
+    filter,
+    q: document.getElementById('logSearch')?.value.trim() || '',
+    from: document.getElementById('logFrom')?.value || '',
+    to: document.getElementById('logTo')?.value || '',
+    week_offset: weekOffset,
+  });
   if (!d.ok) { el.innerHTML = `<p style="color:var(--muted)">${esc(d.msg || 'Not available')}</p>`; return; }
-  el.innerHTML = d.results.length ? d.results.map(l =>
-    `<div class="log-item"><span class="log-time">${esc(l.time)}</span>
+  const week = new Date(`${d.weekStart}T00:00:00`);
+  const nextWeek = new Date(week); nextWeek.setDate(week.getDate() + 7);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const thisMonday = new Date(today); thisMonday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+  const weekLabel = week.getTime() === thisMonday.getTime() ? 'This week'
+    : `Week of ${week.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  const monthLabel = week.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const dateRange = `${week.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${new Date(nextWeek.getTime() - 86400000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  el.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 0 8px">
+      <button class="btn btn-ghost btn-sm" onclick="moveLogWeek(1)">‹ Previous week</button>
+      <div style="text-align:center"><strong>${esc(monthLabel)}</strong><div class="hint">${esc(weekLabel)} · ${esc(dateRange)}</div></div>
+      <button class="btn btn-ghost btn-sm" onclick="moveLogWeek(-1)" ${weekOffsetIsCurrent(weekOffset) ? 'disabled' : ''}>Next week ›</button>
+    </div>` + (d.results.length ? d.results.map(l => `<div class="log-item"><span class="log-time">${esc(l.time)}</span>
      <span class="log-dot ${l.dot}"></span>
      <span><b>${esc(l.actor)}</b> ${esc(l.text)}</span></div>`).join('')
-    : '<p style="color:var(--muted);font-size:13.5px">No activity recorded for this filter.</p>';
+    : '<p style="color:var(--muted);font-size:13.5px">No activity recorded for this week with the current filters.</p>');
 }
+function moveLogWeek(direction) {
+  const filter = document.querySelector('#logFilter button.on')?.dataset.f || 'all';
+  renderLogs(filter, Math.max(0, LOG_WEEK_OFFSET + direction));
+}
+function weekOffsetIsCurrent(offset) { return offset <= 0; }
 function filterLogs(btn) {
   document.querySelectorAll('#logFilter button').forEach(b => b.classList.remove('on'));
   btn.classList.add('on');
   renderLogs(btn.dataset.f);
+}
+function searchLogs() {
+  const from = document.getElementById('logFrom').value;
+  const to = document.getElementById('logTo').value;
+  if (from && to && from > to) { toast('The start date must be before the end date', 'err'); return; }
+  renderLogs(document.querySelector('#logFilter button.on')?.dataset.f || 'all', 0);
+}
+function clearLogSearch() {
+  document.getElementById('logSearch').value = '';
+  document.getElementById('logFrom').value = '';
+  document.getElementById('logTo').value = '';
+  searchLogs();
 }
 
 /* ------------------ SETTINGS ------------------ */

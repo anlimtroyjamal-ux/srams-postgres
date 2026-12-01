@@ -47,11 +47,38 @@ function hasApprovedAccess(PDO $pdo, int $researchId): bool {
     return (bool) $stmt->fetchColumn();
 }
 
+/** The uploader or a recorded author may always open their own work. */
+function isUploaderOrAuthor(PDO $pdo, int $researchId): bool {
+    if (empty($_SESSION['user_id'])) return false;
+    $stmt = $pdo->prepare(
+        "SELECT 1
+         FROM research_work rw
+         WHERE rw.research_id = ? AND rw.uploaded_by = ?
+         UNION ALL
+         SELECT 1
+         FROM research_author ra
+         WHERE ra.research_id = ? AND (
+             ra.author_user_id = ? OR
+             ra.stud_id_no = ?
+         )
+         LIMIT 1"
+    );
+    $stmt->execute([
+        $researchId,
+        (int) $_SESSION['user_id'],
+        $researchId,
+        (int) $_SESSION['user_id'],
+        $_SESSION['id_no'] ?? null,
+    ]);
+    return (bool) $stmt->fetchColumn();
+}
+
 /** One rule for who may open a full text, used by viewer.php and file.php. */
 function canOpenFullText(PDO $pdo, int $researchId, string $accessStatus): bool {
     if ($accessStatus === 'public')     return true;
     if (can('archive_research'))        return true;   // librarian and program head
     if (isAdviserOf($pdo, $researchId)) return true;
+    if (isUploaderOrAuthor($pdo, $researchId)) return true;
     return hasApprovedAccess($pdo, $researchId);
 }
 
@@ -64,13 +91,71 @@ function syncAgendaTags(PDO $pdo, int $researchId, array $agendaIds): void {
     foreach ($agendaIds as $a) if ((int) $a) $ins->execute([$researchId, (int) $a]);
 }
 
+/** Validate selected agenda tags against the approved upload catalog. */
+function approvedAgendaIds(PDO $pdo, mixed $rawAgendaIds): array {
+    if ($rawAgendaIds === null || $rawAgendaIds === '' || $rawAgendaIds === []) return [];
+    $values = is_array($rawAgendaIds) ? $rawAgendaIds : [$rawAgendaIds];
+    $ids = [];
+    foreach ($values as $value) {
+        $id = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!$id) throw new InvalidArgumentException('Choose valid research agenda tags.');
+        $ids[] = (int) $id;
+    }
+    $ids = array_values(array_unique($ids));
+    if (!$ids) return [];
+
+    $placeholders = implode(',', array_fill(0, count($ids), '?'));
+    $stmt = $pdo->prepare(
+        "SELECT COUNT(*) FROM research_agenda
+         WHERE agenda_id IN ($placeholders)
+           AND agenda_status = 'active' AND approval_status = 'approved'"
+    );
+    $stmt->execute($ids);
+    if ((int) $stmt->fetchColumn() !== count($ids)) {
+        throw new InvalidArgumentException('One or more selected agenda tags are not approved for use. Refresh the page and choose approved tags.');
+    }
+    return $ids;
+}
+
+/** Discard denied agenda submissions after their 24-hour review window. */
+function purgeExpiredDeniedAgendaTags(PDO $pdo): void {
+    $pdo->beginTransaction();
+    try {
+        $expired = "SELECT agenda_id FROM research_agenda
+                    WHERE approval_status = 'denied'
+                      AND reviewed_at <= NOW() - INTERVAL '24 hours'";
+        $pdo->exec("DELETE FROM research_agenda_tag WHERE agenda_id IN ($expired)");
+        $pdo->exec("DELETE FROM research_agenda WHERE approval_status = 'denied'
+                    AND reviewed_at <= NOW() - INTERVAL '24 hours'");
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
 function syncAuthors(PDO $pdo, int $researchId, string $authorCsv): void {
+    $existingStmt = $pdo->prepare(
+        "SELECT author_name, stud_id_no, author_user_id
+         FROM research_author WHERE research_id = ?"
+    );
+    $existingStmt->execute([$researchId]);
+    $existing = [];
+    foreach ($existingStmt->fetchAll() as $author) $existing[$author['author_name']] = $author;
+
+    $names = array_filter(array_map('trim', preg_split('/\s*·\s*/u', $authorCsv) ?: []));
+    if (count($names) <= 1 && !str_contains($authorCsv, '·')) {
+        $names = array_filter(array_map('trim', explode(',', $authorCsv)));
+    }
     $pdo->prepare("DELETE FROM research_author WHERE research_id = ?")->execute([$researchId]);
-    $names = array_filter(array_map('trim', explode(',', $authorCsv)));
     $ins = $pdo->prepare(
-        "INSERT INTO research_author (research_id, author_order, author_name) VALUES (?,?,?)");
+        "INSERT INTO research_author (research_id, author_order, author_name, stud_id_no, author_user_id)
+         VALUES (?,?,?,?,?)");
     $i = 1;
-    foreach ($names as $n) $ins->execute([$researchId, $i++, $n]);
+    foreach ($names as $n) {
+        $linked = $existing[$n] ?? null;
+        $ins->execute([$researchId, $i++, $n, $linked['stud_id_no'] ?? null, $linked['author_user_id'] ?? null]);
+    }
 }
 
 /** Safe, unique destination inside /uploads/<year>/. */

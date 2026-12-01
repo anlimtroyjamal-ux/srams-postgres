@@ -55,7 +55,7 @@ case 'program':
     break;
 
 case 'agenda':
-    fputcsv($out, ['Research agenda', 'Status', 'Tagged outputs']);
+    fputcsv($out, ['Research agenda', 'Archive status', 'Approval status', 'Tagged outputs']);
     $workConditions = ['1=1'];
     $workParams = [];
     appendAnalyticsWorkConditions($filters, $workConditions, $workParams);
@@ -70,17 +70,17 @@ case 'agenda':
                       JOIN department d ON d.dept_id = p.dept_id
                       JOIN college c ON c.college_id = d.college_id
                       WHERE " . implode(' AND ', $workConditions);
-    $sql = "SELECT ra.agenda_title, ra.agenda_status,
+    $sql = "SELECT ra.agenda_title, ra.agenda_status, ra.approval_status,
                    COUNT(DISTINCT matching.research_id) AS n
             FROM research_agenda ra
             LEFT JOIN research_agenda_tag rt ON rt.agenda_id = ra.agenda_id
             LEFT JOIN (" . $matchingWorks . ") matching ON matching.research_id = rt.research_id
-            GROUP BY ra.agenda_id, ra.agenda_title, ra.agenda_status
+            GROUP BY ra.agenda_id, ra.agenda_title, ra.agenda_status, ra.approval_status
             ORDER BY n DESC, ra.agenda_title";
     $st = $pdo->prepare($sql);
     $st->execute($workParams);
     foreach ($st->fetchAll() as $row) {
-        fputcsv($out, [$row['agenda_title'], $row['agenda_status'], $row['n']]);
+        fputcsv($out, [$row['agenda_title'], $row['agenda_status'], $row['approval_status'], $row['n']]);
     }
     break;
 

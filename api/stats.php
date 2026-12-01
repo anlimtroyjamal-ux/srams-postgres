@@ -137,7 +137,7 @@ $agendaSql = "SELECT ra.agenda_title, COUNT(DISTINCT matching.research_id) AS n
               FROM research_agenda ra
               LEFT JOIN research_agenda_tag rt ON rt.agenda_id = ra.agenda_id
               LEFT JOIN (" . $filteredWorksSql . ") matching ON matching.research_id = rt.research_id
-              WHERE ra.agenda_status='active'
+              WHERE ra.agenda_status='active' AND ra.approval_status='approved'
               GROUP BY ra.agenda_id, ra.agenda_title ORDER BY n DESC";
 $stAgenda = $pdo->prepare($agendaSql);
 $stAgenda->execute($agendaWorkParams);

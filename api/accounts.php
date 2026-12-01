@@ -1,6 +1,6 @@
 <?php
 /* GET  /api/accounts.php  → the account list for the signed-in role
-   POST /api/accounts.php  action=create_faculty|grant|revoke|toggle|set_status */
+   POST /api/accounts.php  action=create_faculty|grant|revoke|toggle|set_status|delete */
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
 requireLogin();
@@ -9,6 +9,7 @@ requireLogin();
 function grantable(): array {
     $g = [];
     if (can('grant_admin'))            $g[] = 'librarian';
+    if (can('grant_crp'))              $g[] = 'crp';
     if (can('grant_program_head'))     $g[] = 'program_head';
     if (can('grant_class_adviser'))    $g[] = 'class_adviser';
     if (can('grant_technical_adviser')) $g[] = 'technical_adviser';
@@ -49,7 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     }
 
     // Faculty: everyone who can grant an adviser role needs to see them.
-    if (can('grant_class_adviser') || can('grant_technical_adviser') || can('create_faculty') || can('grant_program_head')) {
+    if (can('grant_class_adviser') || can('grant_technical_adviser') || can('create_faculty') || can('grant_program_head') || can('grant_crp')) {
         $facultySql =
             "SELECT u.user_id, f.name, u.email, u.user_role::text AS user_role, f.acc_status,
                     NULL AS stud_status, f.is_class_adviser AS is_ca,
@@ -70,7 +71,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     }
 
     // Students: a class adviser sees only their own sections.
-    if (can('toggle_student') || can('change_student_status')) {
+    if (can('toggle_student') || can('change_student_status') || can('grant_admin')) {
         $sql = "SELECT u.user_id, s.name, u.email, u.user_role::text AS user_role, s.acc_status,
                        s.stud_status, FALSE AS is_ca, FALSE AS is_ta, sec.sec_code, 0 AS is_faculty
                 FROM student s
@@ -126,18 +127,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         'canCreate'       => can('create_faculty'),
         'canImport'       => can('upload_class_list'),
         'canFilterProgram'=> can('grant_admin'),
+        'canDeleteAccount'=> can('grant_admin'),
         'programId'       => $_SESSION['prog_id'] ?? null,
         'isProgramHead'   => ($_SESSION['base_role'] ?? '') === 'program_head',
-        'results'         => array_map(function ($r) use ($g, $actorRoleRank, $actorUserId) {
+        'results'         => array_values(array_filter(array_map(function ($r) use ($g, $actorRoleRank, $actorUserId) {
             $held = [];
             if ($r['user_role'] === 'librarian')    $held[] = 'librarian';
             if ($r['user_role'] === 'program_head') $held[] = 'program_head';
+            if ($r['user_role'] === 'crp')          $held[] = 'crp';
             if (filter_var($r['is_ca'], FILTER_VALIDATE_BOOLEAN)) $held[] = 'class_adviser';
             if (filter_var($r['is_ta'], FILTER_VALIDATE_BOOLEAN)) $held[] = 'technical_adviser';
 
             $labels = ['librarian'=>'Librarian (Admin)','program_head'=>'Program Head',
+                       'crp'=>'CRP (Center for Research and Publications)',
                        'class_adviser'=>'Class Adviser','technical_adviser'=>'Technical Adviser',
-                       'faculty'=>'Faculty','student'=>'Student','crp'=>'CRP'];
+                       'faculty'=>'Faculty','student'=>'Student'];
             $shown = $held ? implode(', ', array_map(fn($k) => $labels[$k], $held))
                            : ($labels[$r['user_role']] ?? $r['user_role']);
 
@@ -145,7 +149,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             $targetRoleRank = max(array_map('accountRoleRank', $targetRoles));
             $isSelf = (int) $r['user_id'] === $actorUserId;
             $manageableRoleKeys = (!$isSelf && $actorRoleRank >= $targetRoleRank)
-                ? array_values(array_filter($g, fn($roleKey) => accountRoleRank($roleKey) >= $targetRoleRank))
+                ? array_values(array_filter($g, fn($roleKey) =>
+                    accountRoleRank($roleKey) >= $targetRoleRank
+                    && ($roleKey !== 'crp' || in_array($r['user_role'], ['faculty','crp'], true))))
                 : [];
 
             return [
@@ -166,7 +172,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 'active'   => $r['acc_status'] === 'active',
                 'studentStatus' => $r['stud_status'],
             ];
-        }, $rows),
+        }, $rows), fn($account) => count($account['manageableRoleKeys']) > 0)),
     ]);
 }
 
@@ -177,9 +183,108 @@ $action = $in['action'] ?? '';
 
 switch ($action) {
 
+case 'delete':
+    requirePermission('grant_admin');
+    required($in, ['user_id']);
+    $target = filter_var($in['user_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if (!$target) jsonResponse(['ok'=>false, 'msg'=>'Choose a valid account'], 422);
+    if ($target === (int) ($_SESSION['user_id'] ?? 0)) {
+        jsonResponse(['ok'=>false, 'msg'=>'You cannot delete your own account'], 400);
+    }
+
+    $accountStmt = $pdo->prepare(
+        "SELECT u.email, u.user_role::text AS user_role,
+                a.admin_id_no, a.acc_status AS admin_status,
+                f.fac_id_no, s.stud_id_no
+         FROM app_user u
+         LEFT JOIN admin_head a ON a.user_id = u.user_id
+         LEFT JOIN faculty f ON f.user_id = u.user_id
+         LEFT JOIN student s ON s.user_id = u.user_id
+         WHERE u.user_id = ?"
+    );
+    $accountStmt->execute([$target]);
+    $account = $accountStmt->fetch();
+    if (!$account) jsonResponse(['ok'=>false, 'msg'=>'Account not found'], 404);
+
+    if ($account['user_role'] === 'librarian' && $account['admin_status'] === 'active') {
+        $activeAdmins = (int) $pdo->query(
+            "SELECT COUNT(*) FROM app_user u JOIN admin_head a ON a.user_id = u.user_id
+             WHERE u.user_role = 'librarian' AND a.acc_status = 'active'"
+        )->fetchColumn();
+        if ($activeAdmins <= 1) {
+            jsonResponse(['ok'=>false, 'msg'=>'The last active Librarian account cannot be deleted'], 409);
+        }
+    }
+
+    try {
+        $pdo->beginTransaction();
+        // Preserve audit and analytics rows while removing their direct link
+        // to the deleted login account.
+        foreach (['activity_log', 'search_log', 'research_view'] as $table) {
+            $pdo->prepare("UPDATE {$table} SET user_id = NULL WHERE user_id = ?")->execute([$target]);
+        }
+        foreach (['receiver_id', 'decided_by'] as $column) {
+            $pdo->prepare("UPDATE request SET {$column} = NULL WHERE {$column} = ?")->execute([$target]);
+        }
+        foreach (['uploaded_by', 'updated_by', 'archived_by'] as $column) {
+            $pdo->prepare("UPDATE research_work SET {$column} = NULL WHERE {$column} = ?")->execute([$target]);
+        }
+        if ($account['stud_id_no'] !== null) {
+            // The printed author name remains on each work.
+            $pdo->prepare('UPDATE research_author SET stud_id_no = NULL WHERE stud_id_no = ?')
+                ->execute([$account['stud_id_no']]);
+        }
+        if ($account['admin_id_no'] !== null) {
+            $pdo->prepare('UPDATE research_agenda SET admin_id_no = NULL WHERE admin_id_no = ?')
+                ->execute([$account['admin_id_no']]);
+        }
+
+        $pdo->prepare('DELETE FROM app_user WHERE user_id = ?')->execute([$target]);
+        logActivity($pdo, 'delete_account', 'user', $target, 'Deleted account ' . $account['email']);
+        $pdo->commit();
+    } catch (PDOException $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        if ($e->getCode() === '23503') {
+            jsonResponse([
+                'ok'=>false,
+                'msg'=>'This account is still linked to research, advising, or request records. Reassign those records or deactivate the account instead.',
+            ], 409);
+        }
+        jsonResponse(['ok'=>false, 'msg'=>'Could not delete this account'], 500);
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        jsonResponse(['ok'=>false, 'msg'=>'Could not delete this account'], 500);
+    }
+
+    jsonResponse(['ok'=>true, 'msg'=>'Account deleted successfully']);
+
 case 'create_faculty':
     requirePermission('create_faculty');
-    required($in, ['name','email','fac_id_no']);
+    required($in, ['first_name','last_name','email','fac_id_no']);
+
+    $firstName = trim((string) $in['first_name']);
+    $middleInitial = trim((string) ($in['middle_initial'] ?? ''));
+    $lastName = trim((string) $in['last_name']);
+    $email = strtolower(trim((string) $in['email']));
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !str_ends_with($email, '@hnu.edu.ph')) {
+        jsonResponse(['ok'=>false, 'msg'=>'Use an institutional email ending in @hnu.edu.ph'], 422);
+    }
+    $firstNameLength = preg_match_all('/./us', $firstName);
+    $middleInitialLength = preg_match_all('/./us', $middleInitial);
+    $lastNameLength = preg_match_all('/./us', $lastName);
+    if ($firstNameLength === false || $middleInitialLength === false || $lastNameLength === false) {
+        jsonResponse(['ok'=>false, 'msg'=>'Names must be valid UTF-8 text'], 422);
+    }
+    if ($firstNameLength > 60 || $lastNameLength > 60 || $middleInitialLength > 2
+        || ($middleInitial !== '' && !preg_match('/^\p{L}\.?$/u', $middleInitial))) {
+        jsonResponse(['ok'=>false, 'msg'=>'Enter a first and last name, and use at most one letter for the optional middle initial'], 422);
+    }
+    $middleInitial = $middleInitial === '' ? '' : ' ' . rtrim($middleInitial, '.') . '.';
+    $fullName = $lastName . ', ' . $firstName . $middleInitial;
+    $fullNameLength = preg_match_all('/./us', $fullName);
+    if ($fullNameLength === false || $fullNameLength > 120) {
+        jsonResponse(['ok'=>false, 'msg'=>'The combined name is too long'], 422);
+    }
 
     $programId = ($_SESSION['base_role'] ?? '') === 'program_head'
         ? (int) ($_SESSION['prog_id'] ?? 0)
@@ -195,13 +300,13 @@ case 'create_faculty':
         $st = $pdo->prepare(
             "INSERT INTO app_user (email, user_role, password, must_change_pw)
              VALUES (?, 'faculty', ?, TRUE) RETURNING user_id");
-        $st->execute([trim($in['email']), password_hash($temp, PASSWORD_DEFAULT)]);
+        $st->execute([$email, password_hash($temp, PASSWORD_DEFAULT)]);
         $newUserId = (int) $st->fetchColumn();
 
         $pdo->prepare(
             "INSERT INTO faculty (fac_id_no, name, prog_id, user_id) VALUES (?,?,?,?)"
         )->execute([
-            trim($in['fac_id_no']), trim($in['name']),
+            trim($in['fac_id_no']), $fullName,
             $programId,
             $newUserId,
         ]);
@@ -210,14 +315,14 @@ case 'create_faculty':
         $pdo->rollBack();
         jsonResponse(['ok'=>false,'msg'=>'That email or faculty ID is already in use'], 409);
     }
-    logActivity($pdo, 'create_faculty', 'user', $newUserId, trim($in['email']));
+    logActivity($pdo, 'create_faculty', 'user', $newUserId, $email);
     $emailSent = notifyUser(
         $pdo,
         $newUserId,
         'Your SRAMS faculty account is ready',
-        "Hello " . trim($in['name']) . ",\n\n"
+        "Hello " . $fullName . ",\n\n"
         . "A faculty account has been created for you.\n"
-        . "Sign-in email: " . trim($in['email']) . "\n"
+        . "Sign-in email: " . $email . "\n"
         . "Temporary password: {$temp}\n\n"
         . "Please sign in using the SRAMS site provided by your institution and change this temporary password immediately."
     );
@@ -301,6 +406,7 @@ case 'revoke':
 
     $targetRole = $pdo->prepare(
         "SELECT u.user_role::text AS base_role,
+                (f.user_id IS NOT NULL) AS has_faculty_profile,
                 COALESCE(f.is_class_adviser, FALSE) AS is_ca,
                 COALESCE(f.is_technical_adviser, FALSE) AS is_ta
          FROM app_user u LEFT JOIN faculty f ON f.user_id = u.user_id
@@ -309,6 +415,12 @@ case 'revoke':
     $targetRole->execute([$target]);
     $targetInfo = $targetRole->fetch();
     if (!$targetInfo) jsonResponse(['ok'=>false,'msg'=>'User account not found'], 404);
+    if ($roleKey === 'crp'
+        && (($action === 'grant' && ($targetInfo['base_role'] !== 'faculty'
+                                      || !filter_var($targetInfo['has_faculty_profile'], FILTER_VALIDATE_BOOLEAN)))
+            || ($action === 'revoke' && $targetInfo['base_role'] !== 'crp'))) {
+        jsonResponse(['ok'=>false,'msg'=>'CRP can only be granted to a faculty account or revoked from a CRP account'], 422);
+    }
 
     $targetRoles = [$targetInfo['base_role']];
     if (filter_var($targetInfo['is_ca'], FILTER_VALIDATE_BOOLEAN)) $targetRoles[] = 'class_adviser';
@@ -359,10 +471,11 @@ case 'revoke':
                      WHERE u.user_id = ?");
                 $info->execute([$target]);
                 $i = $info->fetch();
+                $profilePrefix = $roleKey === 'crp' ? 'CRP-' : 'PH-';
                 $pdo->prepare(
                     "INSERT INTO admin_head (admin_id_no, name, admin_email, prog_id, user_id)
                      VALUES (?,?,?,?,?)"
-                )->execute(['PH-' . str_pad((string) $target, 4, '0', STR_PAD_LEFT),
+                )->execute([$profilePrefix . str_pad((string) $target, 4, '0', STR_PAD_LEFT),
                             $i['name'], $i['email'], $i['prog_id'], $target]);
             }
         }
