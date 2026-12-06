@@ -176,22 +176,212 @@ function timeAgo(string $ts): string {
     return floor($s / 86400) . ' days ago';
 }
 
-/** Send a plain-text email through the server's configured PHP mail transport. */
+/** Read a mail setting from the web server process environment. */
+function mailSetting(string $name, string $fallback = ''): string {
+    $value = getenv($name);
+    return $value === false ? $fallback : trim((string) $value);
+}
+
+/** Read one SMTP response, including any continuation lines. */
+function smtpReadResponse($socket, array $acceptedCodes, ?string &$responseCode = null): bool {
+    $response = '';
+    do {
+        $line = fgets($socket, 515);
+        if ($line === false) {
+            $responseCode = null;
+            return false;
+        }
+        $response .= $line;
+    } while (isset($line[3]) && $line[3] === '-');
+
+    $code = substr($response, 0, 3);
+    if (!ctype_digit($code)) {
+        $responseCode = null;
+        return false;
+    }
+    $responseCode = $code;
+    if (preg_match('/\b[245]\.\d{1,3}\.\d{1,3}\b/', $response, $enhancedCode)) {
+        $responseCode .= ' ' . $enhancedCode[0];
+    }
+    return in_array((int) $code, $acceptedCodes, true);
+}
+
+/** Send an SMTP command and validate its response code. */
+function smtpCommand($socket, string $command, array $acceptedCodes, ?string &$responseCode = null): bool {
+    if (fwrite($socket, $command . "\r\n") === false) {
+        $responseCode = null;
+        return false;
+    }
+    return smtpReadResponse($socket, $acceptedCodes, $responseCode);
+}
+
+/** Write all bytes even when the stream accepts only a partial write. */
+function smtpWriteAll($socket, string $data): bool {
+    while ($data !== '') {
+        $written = fwrite($socket, $data);
+        if ($written === false || $written === 0) return false;
+        $data = substr($data, $written);
+    }
+    return true;
+}
+
+/** Send a plain-text message through an SMTP relay configured in the server environment. */
+function sendSmtpMessage(string $to, string $subject, string $message, string $from, string $fromName): bool {
+    $host = mailSetting('SRAMS_SMTP_HOST');
+    $username = mailSetting('SRAMS_SMTP_USERNAME');
+    $password = mailSetting('SRAMS_SMTP_PASSWORD');
+    $secure = strtolower(mailSetting('SRAMS_SMTP_SECURE', 'tls'));
+    $port = (int) mailSetting('SRAMS_SMTP_PORT', $secure === 'ssl' ? '465' : '587');
+    $timeout = max(3, min(60, (int) mailSetting('SRAMS_SMTP_TIMEOUT', '15')));
+
+    if ($host === '' || $port < 1 || $port > 65535 || !in_array($secure, ['tls', 'ssl', 'none'], true)) {
+        error_log('SRAMS SMTP delivery failed: SMTP host, port, or security mode is not configured correctly.');
+        return false;
+    }
+    if (($username === '') !== ($password === '')) {
+        error_log('SRAMS SMTP delivery failed: configure both SMTP username and password, or leave both empty.');
+        return false;
+    }
+
+    $contextOptions = [];
+    $caFile = mailSetting('SRAMS_SMTP_CA_FILE');
+    if ($caFile !== '') {
+        if (!is_file($caFile)) {
+            error_log('SRAMS SMTP delivery failed: the configured CA certificate bundle is missing.');
+            return false;
+        }
+        $contextOptions['ssl'] = [
+            'cafile' => $caFile,
+            'verify_peer' => true,
+            'verify_peer_name' => true,
+        ];
+    }
+
+    $scheme = $secure === 'ssl' ? 'ssl://' : 'tcp://';
+    $socket = @stream_socket_client(
+        $scheme . $host . ':' . $port,
+        $errorNumber,
+        $errorMessage,
+        $timeout,
+        STREAM_CLIENT_CONNECT,
+        stream_context_create($contextOptions)
+    );
+    if (!is_resource($socket)) {
+        error_log('SRAMS SMTP delivery failed: could not connect to the configured SMTP server (socket error ' . (int) $errorNumber . ').');
+        return false;
+    }
+    stream_set_timeout($socket, $timeout);
+
+    $stage = 'server greeting or EHLO';
+    $responseCode = null;
+    $ok = smtpReadResponse($socket, [220], $responseCode)
+        && smtpCommand($socket, 'EHLO localhost', [250], $responseCode);
+
+    if ($ok && $secure === 'tls') {
+        $stage = 'STARTTLS negotiation';
+        $ok = smtpCommand($socket, 'STARTTLS', [220], $responseCode);
+        if ($ok) {
+            $crypto = @stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT);
+            $ok = $crypto === true;
+            if (!$ok) $responseCode = 'TLS handshake';
+            if ($ok) {
+                $stage = 'post-TLS EHLO';
+                $ok = smtpCommand($socket, 'EHLO localhost', [250], $responseCode);
+            }
+        }
+    }
+
+    if ($ok && $username !== '') {
+        $stage = 'SMTP authentication';
+        $ok = smtpCommand($socket, 'AUTH LOGIN', [334], $responseCode)
+            && smtpCommand($socket, base64_encode($username), [334], $responseCode)
+            && smtpCommand($socket, base64_encode($password), [235], $responseCode);
+    }
+
+    if ($ok) {
+        $stage = 'sender address acceptance';
+        $ok = smtpCommand($socket, 'MAIL FROM:<' . $from . '>', [250], $responseCode);
+    }
+    if ($ok) {
+        $stage = 'recipient address acceptance';
+        $ok = smtpCommand($socket, 'RCPT TO:<' . $to . '>', [250, 251], $responseCode);
+    }
+    if ($ok) {
+        $stage = 'message submission';
+        $ok = smtpCommand($socket, 'DATA', [354], $responseCode);
+    }
+
+    if ($ok) {
+        $safeName = str_replace(["\r", "\n"], '', $fromName);
+        $safeSubject = str_replace(["\r", "\n"], '', $subject);
+        $encodedName = '=?UTF-8?B?' . base64_encode($safeName) . '?=';
+        $encodedSubject = '=?UTF-8?B?' . base64_encode($safeSubject) . '?=';
+        $body = str_replace(["\r\n", "\r"], "\n", $message);
+        $body = str_replace("\n", "\r\n", $body);
+        $body = preg_replace('/(?m)^\./', '..', $body) ?? $body;
+        $payload = implode("\r\n", [
+            'Date: ' . gmdate('D, d M Y H:i:s') . ' +0000',
+            'From: ' . $encodedName . ' <' . $from . '>',
+            'To: <' . $to . '>',
+            'Subject: ' . $encodedSubject,
+            'MIME-Version: 1.0',
+            'Content-Type: text/plain; charset=UTF-8',
+            'Content-Transfer-Encoding: 8bit',
+            '',
+            $body,
+            '.'
+        ]);
+        $ok = smtpWriteAll($socket, $payload . "\r\n");
+        if ($ok) {
+            $ok = smtpReadResponse($socket, [250], $responseCode);
+        } else {
+            $responseCode = 'message write';
+        }
+    }
+
+    if (!$ok) {
+        $failure = $responseCode === null ? 'no server response' : 'response ' . $responseCode;
+        error_log('SRAMS SMTP delivery failed during ' . $stage . ' (' . $failure . '). No credentials or message contents were logged.');
+    }
+    if ($ok) smtpCommand($socket, 'QUIT', [221]);
+    fclose($socket);
+    return $ok;
+}
+
+/** Send a plain-text email using configured SMTP, or PHP mail() as a fallback. */
 function sendMailMessage(string $to, string $subject, string $message): bool {
     $to = trim($to);
     if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
         return false;
     }
 
+    $from = mailSetting('SRAMS_MAIL_FROM', MAIL_FROM);
+    $fromName = mailSetting('SRAMS_MAIL_FROM_NAME', MAIL_FROM_NAME);
+    if (!filter_var($from, FILTER_VALIDATE_EMAIL)) return false;
+
+    $transport = strtolower(mailSetting('SRAMS_MAIL_TRANSPORT'));
+    if ($transport === '') {
+        $transport = mailSetting('SRAMS_SMTP_HOST') !== '' ? 'smtp' : 'mail';
+    }
+    if ($transport === 'smtp') {
+        return sendSmtpMessage($to, $subject, $message, $from, $fromName);
+    }
+    if ($transport !== 'mail') {
+        error_log('SRAMS email delivery failed: the configured mail transport is unsupported.');
+        return false;
+    }
+
     $headers = [
         'MIME-Version: 1.0',
         'Content-type: text/plain; charset=UTF-8',
-        'From: ' . MAIL_FROM_NAME . ' <' . MAIL_FROM . '>',
-        'Reply-To: ' . MAIL_FROM,
+        'From: ' . str_replace(["\r", "\n"], '', $fromName) . ' <' . $from . '>',
+        'Reply-To: ' . $from,
     ];
 
-    $subjectHeader = '=?UTF-8?B?' . base64_encode($subject) . '?=';
-    return @mail($to, $subjectHeader, $message, implode("\r\n", $headers));
+    $subjectHeader = '=?UTF-8?B?' . base64_encode(str_replace(["\r", "\n"], '', $subject)) . '?=';
+    $sent = @mail($to, $subjectHeader, $message, implode("\r\n", $headers));
+    if (!$sent) error_log('SRAMS email delivery failed through PHP mail(); SMTP environment settings were not active for this server process.');
+    return $sent;
 }
 
 /** Send a notification to the email address belonging to an application user. */

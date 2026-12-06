@@ -4,6 +4,7 @@
    ============================================================ */
 if (session_status() === PHP_SESSION_NONE) session_start();
 require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/logcrypt.php';
 
 /**
  * The base role lives on the user row. A faculty member who has been granted
@@ -122,13 +123,7 @@ function requirePermission(string $key): void {
 /** Write one line to activity_log. Called after every state change. */
 function logActivity(PDO $pdo, string $action, ?string $entityType = null,
                      ?int $entityId = null, ?string $details = null): void {
-    $pdo->prepare(
-        "INSERT INTO activity_log (user_id, action, entity_type, entity_id, details, ip_address)
-         VALUES (?,?,?,?,?,?)"
-    )->execute([
-        $_SESSION['user_id'] ?? null, $action, $entityType, $entityId,
-        $details, $_SERVER['REMOTE_ADDR'] ?? null,
-    ]);
+    logCryptRecordActivity($pdo, $action, $entityType, $entityId, $details);
 }
 
 function jsonResponse($data, int $code = 200): void {

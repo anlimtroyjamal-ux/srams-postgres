@@ -1,7 +1,9 @@
-"""Extract searchable text from PDF and image manuscripts using Tesseract."""
+"""Extract OCR text and create searchable PDFs for scanned manuscripts."""
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import re
@@ -24,9 +26,9 @@ def has_enough_native_text(text: str) -> bool:
     return len(re.findall(r"[\w]", text, flags=re.UNICODE)) >= 35
 
 
-def recognize_image(image_path: Path) -> str:
+def recognize_image(image_path: Path) -> tuple[str, list[dict[str, str]]]:
     result = subprocess.run(
-        [TESSERACT, str(image_path), "stdout", "-l", OCR_LANGUAGE, "--psm", "3"],
+        [TESSERACT, str(image_path), "stdout", "-l", OCR_LANGUAGE, "--psm", "3", "tsv"],
         check=False,
         capture_output=True,
         text=True,
@@ -37,10 +39,39 @@ def recognize_image(image_path: Path) -> str:
     if result.returncode != 0:
         detail = result.stderr.strip() or f"Tesseract exited with code {result.returncode}"
         raise RuntimeError(detail)
-    return result.stdout.strip()
+
+    words: list[dict[str, str]] = []
+    lines: dict[tuple[str, str, str, str], list[str]] = {}
+    for row in csv.DictReader(io.StringIO(result.stdout), delimiter="\t"):
+        text = (row.get("text") or "").strip()
+        if row.get("level") != "5" or not text:
+            continue
+        words.append(row)
+        key = (row.get("page_num", "1"), row.get("block_num", "0"),
+               row.get("par_num", "0"), row.get("line_num", "0"))
+        lines.setdefault(key, []).append(text)
+
+    return "\n".join(" ".join(parts) for parts in lines.values()), words
 
 
-def process_pdf(path: Path) -> tuple[int, bool, str]:
+def insert_searchable_words(page: fitz.Page, words: list[dict[str, str]], scale_x: float, scale_y: float) -> None:
+    for word in words:
+        try:
+            left = float(word["left"]) * scale_x
+            top = float(word["top"]) * scale_y
+            height = float(word["height"]) * scale_y
+            text = word["text"].strip()
+            if text and height > 0:
+                page.insert_text(
+                    (left, top + height), text,
+                    fontname="helv", fontsize=max(4, min(36, height * 0.8)),
+                    render_mode=3, overlay=True,
+                )
+        except (KeyError, ValueError, RuntimeError):
+            continue
+
+
+def process_pdf(path: Path, output_pdf: Path) -> tuple[int, bool, str, bool]:
     with fitz.open(path) as document:
         if document.needs_pass:
             raise RuntimeError("Password-protected PDFs cannot be OCR processed.")
@@ -63,34 +94,53 @@ def process_pdf(path: Path) -> tuple[int, bool, str]:
 
                 scanned = True
                 image_path = temp_path / f"page-{page_number:04d}.png"
-                page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False).save(image_path)
-                recognized = recognize_image(image_path)
+                pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                pixmap.save(image_path)
+                recognized, words = recognize_image(image_path)
+                insert_searchable_words(page, words, page.rect.width / pixmap.width,
+                                        page.rect.height / pixmap.height)
                 page_texts.append("\n".join(part for part in (native_text, recognized) if part))
 
-    return page_count, scanned, "\n\n".join(page_texts)
+        if scanned:
+            document.save(output_pdf, garbage=4, deflate=True)
+
+    return page_count, scanned, "\n\n".join(page_texts), scanned
 
 
-def process_image(path: Path) -> tuple[int, bool, str]:
-    return 1, True, recognize_image(path)
+def process_image(path: Path, output_pdf: Path) -> tuple[int, bool, str, bool]:
+    pixmap = fitz.Pixmap(path)
+    page_width = pixmap.width * 72 / OCR_DPI
+    page_height = pixmap.height * 72 / OCR_DPI
+    text, words = recognize_image(path)
+
+    document = fitz.open()
+    page = document.new_page(width=page_width, height=page_height)
+    page.insert_image(page.rect, filename=str(path))
+    insert_searchable_words(page, words, 72 / OCR_DPI, 72 / OCR_DPI)
+    document.save(output_pdf, garbage=4, deflate=True)
+    document.close()
+    return 1, True, text, True
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print("Usage: ocr_document.py <pdf-or-image>", file=sys.stderr)
+    if len(sys.argv) != 3:
+        print("Usage: ocr_document.py <pdf-or-image> <searchable-output.pdf>", file=sys.stderr)
         return 2
 
     path = Path(sys.argv[1]).resolve(strict=True)
+    output_pdf = Path(sys.argv[2]).resolve()
     extension = path.suffix.lower()
     if extension == ".pdf":
-        pages, scanned, text = process_pdf(path)
+        pages, scanned, text, searchable_pdf = process_pdf(path, output_pdf)
     elif extension in {".jpg", ".jpeg", ".png"}:
-        pages, scanned, text = process_image(path)
+        pages, scanned, text, searchable_pdf = process_image(path, output_pdf)
     else:
         raise RuntimeError("Only PDF, JPG, JPEG, and PNG files can be OCR processed.")
 
     text = text[:MAX_TEXT_CHARS]
     json.dump(
-        {"page_count": pages, "is_scanned": scanned, "text": text},
+        {"page_count": pages, "is_scanned": scanned, "text": text,
+         "searchable_pdf": searchable_pdf},
         sys.stdout,
         ensure_ascii=False,
     )

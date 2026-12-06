@@ -4,6 +4,7 @@
 
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/integrity.php';
 requirePermission('upload_research');
 requireMethod('POST');
 
@@ -16,6 +17,10 @@ function processUploadedFile(PDO $pdo, ?array $fileArr): int {
     $fileName = basename($fileArr['name']);
     $ext = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
     $fileType = (new finfo(FILEINFO_MIME_TYPE))->file($fileArr['tmp_name']) ?: 'application/octet-stream';
+    $sourceSha256 = hash_file('sha256', $fileArr['tmp_name']);
+    if ($sourceSha256 === false) {
+        throw new RuntimeException('Unable to calculate the manuscript integrity hash.');
+    }
     $fileSize = (int) $fileArr['size'];
     $fileSizeKb = max(1, (int) round($fileSize / 1024));
     $pageCount   = 1;
@@ -50,8 +55,9 @@ function processUploadedFile(PDO $pdo, ?array $fileArr): int {
 
     $stmt = $pdo->prepare(
         "INSERT INTO file (
-            file_name, file_type, file_path, file_size_kb, page_count, is_scanned, ocr_status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            file_name, file_type, file_path, file_size_kb, page_count, is_scanned, ocr_status,
+            source_sha256, content_sha256
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING file_id"
     );
     $stmt->execute([
@@ -61,7 +67,9 @@ function processUploadedFile(PDO $pdo, ?array $fileArr): int {
         $fileSizeKb,
         $pageCount,
         $isScanned ? 'true' : 'false',
-        $ocrStatus
+        $ocrStatus,
+        $sourceSha256,
+        $sourceSha256
     ]);
 
     return (int) $stmt->fetchColumn();
@@ -160,6 +168,8 @@ if ($fileId <= 0) {
 if ($fileId <= 0) {
     jsonResponse(['ok' => false, 'msg' => 'Please attach a manuscript file.'], 422);
 }
+$fileIds = array_values(array_unique(array_filter(array_map('intval', $fileIds), static fn($id) => $id > 0)));
+$fileId = $fileIds[0] ?? $fileId;
 
 // Session validation
 $sessionNo = !empty($_SESSION['id_no']) ? $_SESSION['id_no'] : null;
@@ -209,6 +219,13 @@ $keywords = trim($in['keywords'] ?? '');
 try {
     $pdo->beginTransaction();
 
+    // Serialize final attachment against the OCR worker, which may replace a
+    // scanned source with its searchable PDF while the upload is being linked.
+    $lockFile = $pdo->prepare('SELECT pg_advisory_xact_lock(7310, ?)');
+    $lockIds = $fileIds;
+    sort($lockIds, SORT_NUMERIC);
+    foreach ($lockIds as $lockId) $lockFile->execute([$lockId]);
+
     $stmt = $pdo->prepare(
         "INSERT INTO research_work (
             research_title, abstract, keywords, year_completed, access_status,
@@ -237,6 +254,43 @@ try {
     );
     foreach ($fileIds as $order => $attachedFileId) {
         $insFile->execute([$researchId, $attachedFileId, $order + 1]);
+    }
+
+    $integrityFiles = $pdo->prepare(
+        'SELECT file_id, file_path, source_sha256, content_sha256
+           FROM file WHERE file_id = ? FOR UPDATE'
+    );
+    $saveIntegrityHashes = $pdo->prepare(
+        'UPDATE file SET source_sha256 = ?, content_sha256 = ? WHERE file_id = ?'
+    );
+    $uploadRoot = realpath(UPLOAD_DIR);
+    foreach ($fileIds as $attachedFileId) {
+        $integrityFiles->execute([$attachedFileId]);
+        $fileRow = $integrityFiles->fetch();
+        if (!$fileRow || $uploadRoot === false) {
+            throw new RuntimeException('A selected manuscript file is unavailable for integrity recording.');
+        }
+        $storedPath = realpath($uploadRoot . DIRECTORY_SEPARATOR . $fileRow['file_path']);
+        if ($storedPath === false
+            || !str_starts_with($storedPath, $uploadRoot . DIRECTORY_SEPARATOR)
+            || !is_file($storedPath)) {
+            throw new RuntimeException('A selected manuscript file is missing from archive storage.');
+        }
+        $diskHash = hash_file('sha256', $storedPath);
+        if ($diskHash === false) {
+            throw new RuntimeException('Unable to calculate the manuscript integrity hash.');
+        }
+
+        $sourceHash = $fileRow['source_sha256'] ?: $diskHash;
+        $contentHash = $fileRow['content_sha256'] ?: $diskHash;
+        if (!hash_equals(strtolower($contentHash), strtolower($diskHash))) {
+            throw new RuntimeException('A selected manuscript changed before it was added to the archive. Please upload it again.');
+        }
+        $saveIntegrityHashes->execute([$sourceHash, $contentHash, $attachedFileId]);
+        recordFileIntegrityEvent($pdo, $researchId, $attachedFileId, $uploadedBy, 'uploaded', $sourceHash);
+        if (!hash_equals(strtolower($sourceHash), strtolower($contentHash))) {
+            recordFileIntegrityEvent($pdo, $researchId, $attachedFileId, $uploadedBy, 'ocr_derivative', $contentHash);
+        }
     }
 
     // Sync Authors

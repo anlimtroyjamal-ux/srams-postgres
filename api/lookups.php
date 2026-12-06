@@ -35,6 +35,14 @@ jsonResponse([
     'years' => $pdo->query(
         "SELECT DISTINCT year_completed AS y FROM research_work
          WHERE work_status='active' ORDER BY y DESC")->fetchAll(PDO::FETCH_COLUMN),
+    'popularKeywords' => $pdo->query(
+        "SELECT MIN(btrim(parts.keyword)) AS name,
+                COUNT(DISTINCT rw.research_id) AS uses
+         FROM research_work rw
+         CROSS JOIN LATERAL regexp_split_to_table(COALESCE(rw.keywords, ''), ',') AS parts(keyword)
+         WHERE rw.work_status = 'active' AND btrim(parts.keyword) <> ''
+         GROUP BY lower(btrim(parts.keyword))
+         ORDER BY uses DESC, name ASC LIMIT 20")->fetchAll(),
     'authors' => $pdo->query(
         "SELECT u.user_id AS id,
                 COALESCE(s.name, f.name, a.name, u.email) AS name,

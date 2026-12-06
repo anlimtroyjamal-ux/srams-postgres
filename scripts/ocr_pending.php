@@ -9,6 +9,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/../includes/integrity.php';
 
 $projectRoot = realpath(__DIR__ . '/..');
 $uploadRoot = realpath(UPLOAD_DIR);
@@ -59,12 +60,16 @@ function processNextOcrJob(PDO $pdo): bool
 
             $stdoutPath = tempnam(sys_get_temp_dir(), 'srams-ocr-out-');
             $stderrPath = tempnam(sys_get_temp_dir(), 'srams-ocr-err-');
-            if ($stdoutPath === false || $stderrPath === false) {
+            $pdfOutputPath = tempnam(sys_get_temp_dir(), 'srams-ocr-pdf-');
+            if ($stdoutPath === false || $stderrPath === false || $pdfOutputPath === false) {
                 throw new RuntimeException('Unable to create temporary OCR output files.');
             }
+            @unlink($pdfOutputPath);
+            $pdfOutputPath .= '.pdf';
+            $convertedPath = null;
 
             $process = proc_open(
-                [$pythonPath, $ocrScript, $absolutePath],
+                [$pythonPath, $ocrScript, $absolutePath, $pdfOutputPath],
                 [0 => ['pipe', 'r'], 1 => ['file', $stdoutPath, 'w'], 2 => ['file', $stderrPath, 'w']],
                 $pipes,
                 $projectRoot,
@@ -86,6 +91,7 @@ function processNextOcrJob(PDO $pdo): bool
                     proc_close($process);
                     @unlink($stdoutPath);
                     @unlink($stderrPath);
+                    @unlink($pdfOutputPath);
                     throw new RuntimeException('OCR exceeded the 15-minute processing limit.');
                 }
                 usleep(100000);
@@ -105,27 +111,77 @@ function processNextOcrJob(PDO $pdo): bool
             }
 
             $result = json_decode($stdout, true, 512, JSON_THROW_ON_ERROR);
-            if (!isset($result['page_count'], $result['is_scanned'], $result['text'])) {
+            if (!isset($result['page_count'], $result['is_scanned'], $result['text'], $result['searchable_pdf'])) {
                 throw new RuntimeException('OCR processor returned an incomplete result.');
             }
 
-            $update = $pdo->prepare(
-                "UPDATE file
-                    SET ocr_text = ?, ocr_status = 'done', page_count = ?, is_scanned = ?
-                  WHERE file_id = ? AND ocr_status = 'pending'"
-            );
-            $update->execute([
-                $result['text'],
-                (int) $result['page_count'],
-                $result['is_scanned'] ? 'true' : 'false',
-                $fileId,
-            ]);
-            writeOcrLog("Indexed file_id=$fileId pages=" . (int) $result['page_count']);
+            if ($result['searchable_pdf']) {
+                if (!is_file($pdfOutputPath)) {
+                    throw new RuntimeException('OCR did not produce the expected searchable PDF.');
+                }
+                $convertedName = 'scanned_' . bin2hex(random_bytes(16)) . '.pdf';
+                $convertedPath = $uploadRoot . DIRECTORY_SEPARATOR . $convertedName;
+                if (!rename($pdfOutputPath, $convertedPath)) {
+                    throw new RuntimeException('Unable to save the searchable PDF.');
+                }
+                $convertedSha256 = hash_file('sha256', $convertedPath);
+                if ($convertedSha256 === false) {
+                    throw new RuntimeException('Unable to calculate the searchable PDF integrity hash.');
+                }
+                $displayName = pathinfo($row['file_name'], PATHINFO_FILENAME) . '.pdf';
+                $pdo->beginTransaction();
+                $update = $pdo->prepare(
+                    "UPDATE file
+                        SET file_name = ?, file_type = 'application/pdf', file_path = ?,
+                            ocr_text = ?, ocr_status = 'done', page_count = ?, is_scanned = TRUE,
+                            content_sha256 = ?
+                      WHERE file_id = ? AND ocr_status = 'pending'"
+                );
+                $update->execute([$displayName, $convertedName, $result['text'],
+                                  (int) $result['page_count'], $convertedSha256, $fileId]);
+                if ($update->rowCount() !== 1) {
+                    throw new RuntimeException('The scanned file record could not be updated.');
+                }
+                $linked = $pdo->prepare(
+                    'SELECT rwf.research_id, rw.uploaded_by
+                       FROM research_work_file rwf
+                       JOIN research_work rw ON rw.research_id = rwf.research_id
+                      WHERE rwf.file_id = ? LIMIT 1'
+                );
+                $linked->execute([$fileId]);
+                $research = $linked->fetch(PDO::FETCH_ASSOC);
+                if ($research) {
+                    recordFileIntegrityEvent(
+                        $pdo,
+                        (int) $research['research_id'],
+                        $fileId,
+                        $research['uploaded_by'] === null ? null : (int) $research['uploaded_by'],
+                        'ocr_derivative',
+                        $convertedSha256
+                    );
+                }
+                $pdo->commit();
+                @unlink($absolutePath);
+                writeOcrLog("Created searchable PDF for file_id=$fileId pages=" . (int) $result['page_count']);
+            } else {
+                $update = $pdo->prepare(
+                    "UPDATE file
+                        SET ocr_text = ?, ocr_status = 'done', page_count = ?, is_scanned = FALSE
+                      WHERE file_id = ? AND ocr_status = 'pending'"
+                );
+                $update->execute([$result['text'], (int) $result['page_count'], $fileId]);
+                writeOcrLog("Indexed file_id=$fileId pages=" . (int) $result['page_count']);
+            }
         } catch (Throwable $error) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if (isset($convertedPath) && is_string($convertedPath) && is_file($convertedPath)) {
+                @unlink($convertedPath);
+            }
             $failed = $pdo->prepare("UPDATE file SET ocr_status = 'failed' WHERE file_id = ? AND ocr_status = 'pending'");
             $failed->execute([$fileId]);
             writeOcrLog("Failed file_id=$fileId: " . str_replace(["\r", "\n"], ' ', $error->getMessage()));
         } finally {
+            if (isset($pdfOutputPath)) @unlink($pdfOutputPath);
             $unlock = $pdo->prepare('SELECT pg_advisory_unlock(7310, ?)');
             $unlock->execute([$fileId]);
         }

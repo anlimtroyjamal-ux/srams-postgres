@@ -38,13 +38,13 @@ test('generates a QR matrix containing UTF-8 text', () => {
   assert.deepEqual(Array.from(context.qrcode.stringToBytes(text)), Array.from(Buffer.from(text, 'utf8')));
   assert.match(qr.createSvgTag({ cellSize: 2, margin: 4 }), /^<svg/);
   assert.equal(decodeQr(qr).data, text);
-  assert.equal(text, abstract);
+  assert.equal(text, `Research title\n\n${abstract}`);
   assert.doesNotMatch(text, /^(BEGIN:VNOTE|https?:\/\/|www\.)/i);
 });
 
 test('supports the maximum single-QR UTF-8 payload', () => {
   const qr = context.qrcode(0, 'L');
-  const maxPayload = 'A'.repeat(2953);
+  const maxPayload = 'A'.repeat(2946);
   const text = context.formatResearchAbstractQrPayload('Title', maxPayload);
   assert.equal(Buffer.byteLength(text, 'utf8'), 2953);
   qr.addData(text, 'Byte');

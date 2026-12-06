@@ -178,6 +178,9 @@ search: `<section class="page" id="page-search">
       <select id="fProgram" onchange="renderResults()"><option value="">All programs</option></select>
       <select id="fYear"    onchange="renderResults()"><option value="">All years</option></select>
       <select id="fAgenda"  onchange="renderResults()"><option value="">All research agenda</option></select>
+      <select id="fAuthor"  onchange="renderResults()"><option value="">All authors</option></select>
+      <select id="fKeyword" onchange="renderResults()"><option value="">All keyword tags</option></select>
+      <select id="fAccess"  onchange="renderResults()"><option value="">All access levels</option><option value="public">Public</option><option value="restricted">Restricted</option></select>
       <button class="btn btn-ghost" onclick="clearFilters()">Clear</button>
     </div>
     <div class="results-meta" id="resultsMeta"></div>
@@ -188,19 +191,27 @@ search: `<section class="page" id="page-search">
 upload: `<section class="page" id="page-upload">
   <div class="page-head"><div><h2>Upload research output</h2><p>Add a softcopy or scanned manuscript to the archive</p></div></div>
   <div class="card">
-    <input type="file" id="upFile" accept=".pdf,.docx,.jpg,.jpeg,.png" style="display:none" multiple onchange="fileChosen()">
-    <div class="upload-zone" id="uploadZone" onclick="document.getElementById('upFile').click()" ondragover="event.preventDefault()" ondrop="event.preventDefault();fileDropped(event)">
-      <div class="icon">&#8679;</div>
-      <div class="big" id="uploadZoneTxt">Click to choose one or more PDF, DOCX, or scanned files</div>
-      <small>Scans are queued for OCR so their text becomes searchable</small>
+    <input type="file" id="upDigitalFiles" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:none" multiple onchange="fileChosen('digital')">
+    <input type="file" id="upScannedFiles" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" style="display:none" multiple onchange="fileChosen('scanned')">
+    <div class="upload-paths">
+      <div class="upload-path" ondragover="event.preventDefault()" ondrop="event.preventDefault();fileDropped(event,'digital')">
+        <h3>PDF or DOCX</h3><p>Choose one or more digital manuscript files.</p>
+        <button type="button" class="btn btn-ghost" onclick="chooseUploadFiles('digital')">Choose PDF/DOCX files</button>
+      </div>
+      <div class="upload-path" ondragover="event.preventDefault()" ondrop="event.preventDefault();fileDropped(event,'scanned')">
+        <h3>Scanned pages</h3><p>Choose one or more scanned PDFs or image pages. OCR adds searchable text to each scanned PDF.</p>
+        <button type="button" class="btn btn-ghost" onclick="chooseUploadFiles('scanned')">Choose scanned files</button>
+      </div>
     </div>
+    <p class="hint" style="margin:-4px 0 14px">You can choose files from both paths; they will be attached to the same research output.</p>
+    <div class="upload-selection" id="uploadSelection" style="display:none"><span id="uploadZoneTxt"></span><button type="button" class="btn btn-ghost btn-sm" onclick="clearUploadFiles()">Clear selection</button></div>
     <div class="grid-2" style="margin-top:20px">
       <div class="field"><label>Research title</label><input type="text" id="upTitle" placeholder="Full thesis title"></div>
       <div class="field"><label>Authors</label>
         <input type="search" id="upAuthorSearch" placeholder="Search users by name, ID, or program" oninput="renderUploadAuthorOptions()" autocomplete="off">
         <div id="upAuthorOptions" class="upload-author-options" role="listbox" aria-label="Available user authors"></div>
         <div id="upSelectedAuthors" class="upload-author-selected"></div>
-        <div class="hint">Search and select authors in the order printed on the manuscript</div></div>
+        <div class="hint">The uploader is added first by default. Remove them if they are not an author; select authors in manuscript order.</div></div>
       <div class="field"><label for="upProgram">Program</label><select id="upProgram" required></select></div>
       <div class="field"><label>Year completed</label><select id="upYear"></select></div>
       <div class="field"><label>Research agenda</label><select id="upAgenda"></select></div>
@@ -209,7 +220,12 @@ upload: `<section class="page" id="page-upload">
         <option value="restricted">Restricted &mdash; abstract only, request to view</option></select></div>
     </div>
     <div class="field"><label>Abstract</label><textarea rows="4" id="upAbstract" placeholder="Paste the abstract&hellip;"></textarea></div>
-    <div class="field"><label>Keywords</label><input type="text" id="upKeywords" placeholder="Comma-separated keywords"></div>
+    <div class="field keyword-editor"><label for="upKeywordInput">Keyword tags</label>
+      <div class="keyword-entry"><input type="text" id="upKeywordInput" maxlength="50" placeholder="Enter one keyword, then press Enter or Add" onkeydown="if(event.key==='Enter'){event.preventDefault();addUploadKeyword()}">
+        <button type="button" class="btn btn-ghost" onclick="addUploadKeyword()">Add tag</button></div>
+      <div id="upKeywordChips" class="keyword-chips"></div>
+      <div class="popular-keyword-wrap"><span class="hint">Popular tags — select to add</span><div id="upPopularKeywords" class="popular-keywords"></div></div>
+      <input type="hidden" id="upKeywords"></div>
     <div id="uploadQrBox" style="display:none;margin-top:18px;padding:14px;border:1px solid var(--line);border-radius:12px;background:#faf7ef;align-items:center;gap:16px;">
       <img id="uploadQrImg" src="" alt="QR code containing the research abstract text" onclick="showQrPreview(this.src, document.getElementById('upTitle').value)" style="width:220px;height:220px;object-fit:contain;border-radius:10px;background:white;border:1px solid var(--line);display:none;cursor:zoom-in">
       <div>
@@ -275,7 +291,9 @@ accounts: `<section class="page" id="page-accounts">
 
 logs: `<section class="page" id="page-logs">
   <div class="page-head"><div><h2>Activity logs</h2><p>Audit trail of every action in the repository</p></div>
-    <button class="btn btn-ghost btn-sm" onclick="location.href='api/report.php?scope=all'">Export CSV</button></div>
+    <div class="log-integrity-actions"><span id="logIntegrityStatus" role="status" aria-live="polite"></span>
+      <button class="btn btn-ghost btn-sm" onclick="verifyAuditLogChain()">Verify log integrity</button>
+      <button class="btn btn-ghost btn-sm" onclick="location.href='api/report.php?scope=all'">Export CSV</button></div></div>
   <div class="card">
     <div class="log-filter" id="logFilter">
       <button class="on" data-f="all"  onclick="filterLogs(this)">All</button>
@@ -499,6 +517,8 @@ const MODALS = `
 let cfg = null;
 let LOOKUPS = { programs: [], agenda: [], years: [], sections: [] };
 let UPLOAD_AUTHORS_SELECTED = [];
+let UPLOAD_AUTHORS_DEFAULTED = false;
+let UPLOAD_KEYWORDS_SELECTED = [];
 let LAST_RESULTS = [], AGENDA_CACHE = [], OUTPUT_CACHE = [], EDIT_AGENDA = new Set();
 
 /* ------------------ INIT ------------------ */
@@ -634,7 +654,15 @@ async function loadLookups() {
   const d = await API.get('lookups.php');
   if (!d.ok) return;
   LOOKUPS = d;
+  if (!UPLOAD_AUTHORS_DEFAULTED) {
+    const uploader = (d.authors || []).find(author => String(author.id) === String(SESSION.userId));
+    if (uploader) {
+      UPLOAD_AUTHORS_SELECTED = [uploader];
+      UPLOAD_AUTHORS_DEFAULTED = true;
+    }
+  }
   renderUploadAuthorOptions();
+  renderUploadKeywords();
   const fill = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
 
   populateCollegeSelect('dashCollege');
@@ -649,6 +677,10 @@ async function loadLookups() {
   fill('fYear',    '<option value="">All years</option>' + d.years.map(y => `<option>${y}</option>`).join(''));
   fill('fAgenda',  '<option value="">All research agenda</option>'
                    + d.agenda.map(a => `<option value="${esc(a.name)}">${esc(a.name)}</option>`).join(''));
+  fill('fAuthor', '<option value="">All authors</option>'
+                  + d.authors.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join(''));
+  fill('fKeyword', '<option value="">All keyword tags</option>'
+                   + (d.popularKeywords || []).map(k => `<option value="${esc(k.name)}">${esc(k.name)}</option>`).join(''));
 
   fill('upProgram', '<option value="">Choose a program</option>' + progSelect);
   fill('edProgram', progSelect);
@@ -837,19 +869,23 @@ function debouncedSearch() {
 }
 
 function paperRow(p, similarity) {
-  const rb  = p.restricted ? ' <span class="tag red">Restricted</span>' : '';
   const act = p.restricted && !p.canOpen
     ? `<button class="btn btn-ghost btn-sm" style="margin-top:9px" onclick="openRequest(${p.id})">Request to view</button>` : '';
   const m   = similarity != null ? `<span class="match">Similarity ${similarity}</span>` : '';
-  const ag  = p.agenda ? `<span class="tag gold">${esc(String(p.agenda).split(',')[0])}</span>` : '';
+  const agendaTags = p.agenda ? `<span class="tag gold">${esc(p.agenda)}</span>` : '';
+  const authors = String(p.authors || '').split(' · ').filter(Boolean)
+    .map(author => `<span class="tag grey">${esc(author)}</span>`).join('');
+  const keywords = (p.keywords || []).map(keyword => `<span class="tag keyword-tag">${esc(keyword)}</span>`).join('');
+  const accessTag = `<span class="tag ${p.restricted ? 'red' : 'green'}">${p.restricted ? 'Restricted' : 'Public'}</span>`;
   const abstract = p.abstract || 'No abstract on file.';
   const abstractText = abstract;
   const fullAbstractLink = !p.restricted && abstract.length > 240
     ? `<a class="result-abstract-link" href="#" onclick="openViewer(${p.id});return false">Read full abstract</a>` : '';
   return `<div class="result">
     <h4><a href="#" onclick="openViewer(${p.id});return false">${esc(p.title)}</a>${m}</h4>
-    <div class="meta"><span>${esc(p.authors || 'Author not listed')}</span><span>&middot;</span>
-      <span>${esc(programLabel(p.program, p.programName))} &middot; ${esc(p.year)}</span>${ag}${rb}</div>
+    <div class="meta result-tags">${authors || '<span class="tag grey">Author not listed</span>'}
+      <span class="tag grey">${esc(programLabel(p.program, p.programName))}</span>
+      <span class="tag grey">${esc(p.year)}</span>${agendaTags}${accessTag}${keywords}</div>
     <p class="result-abstract">${esc(abstractText)}</p>${fullAbstractLink}${act}</div>`;
 }
 
@@ -923,6 +959,9 @@ async function renderResults() {
     program: document.getElementById('fProgram').value,
     year:    document.getElementById('fYear').value,
     agenda:  document.getElementById('fAgenda').value,
+    author:  document.getElementById('fAuthor').value,
+    keyword: document.getElementById('fKeyword').value,
+    access:  document.getElementById('fAccess').value,
   });
   if (!d.ok) {
     meta.textContent = '';
@@ -957,7 +996,7 @@ function clearFilters() {
   activeSearchMode = 'keyword';
   document.getElementById('aiQuery').value = '';
   document.getElementById('kwQuery').value = '';
-  ['fProgram', 'fYear', 'fAgenda'].forEach(id => document.getElementById(id).value = '');
+  ['fProgram', 'fYear', 'fAgenda', 'fAuthor', 'fKeyword', 'fAccess'].forEach(id => document.getElementById(id).value = '');
   renderResults();
 }
 
@@ -1596,25 +1635,75 @@ async function uploadClassList() {
 
 /* ------------------ UPLOAD ------------------ */
 let UPLOAD_FILES_SELECTED = [];
-function addUploadFiles(files) {
+function chooseUploadFiles(kind) {
+  document.getElementById(kind === 'digital' ? 'upDigitalFiles' : 'upScannedFiles').click();
+}
+function addUploadFiles(files, kind) {
+  const allowed = kind === 'digital' ? ['pdf', 'docx'] : ['pdf', 'jpg', 'jpeg', 'png'];
+  const accepted = files.filter(file => allowed.includes(file.name.split('.').pop().toLowerCase()));
+  if (accepted.length !== files.length) {
+    toast(kind === 'digital' ? 'Choose PDF or DOCX files in this upload path.' : 'Choose PDF, JPG, or PNG files in this upload path.', 'err');
+  }
+  if (!accepted.length) return;
   const seen = new Set(UPLOAD_FILES_SELECTED.map(file => `${file.name}:${file.size}:${file.lastModified}`));
-  for (const file of files) {
+  for (const file of accepted) {
     const key = `${file.name}:${file.size}:${file.lastModified}`;
     if (!seen.has(key)) { UPLOAD_FILES_SELECTED.push(file); seen.add(key); }
   }
   const totalKb = Math.round(UPLOAD_FILES_SELECTED.reduce((sum, file) => sum + file.size, 0) / 1024);
   setText('uploadZoneTxt', `${UPLOAD_FILES_SELECTED.length} file${UPLOAD_FILES_SELECTED.length === 1 ? '' : 's'} selected \u2713 (${totalKb} KB total): ${UPLOAD_FILES_SELECTED.map(f => f.name).join(', ')}`);
-  document.getElementById('uploadZone').style.borderColor = 'var(--green)';
+  document.getElementById('uploadSelection').style.display = 'flex';
 }
-function fileChosen() {
-  const files = [...document.getElementById('upFile').files];
+function fileChosen(kind) {
+  const input = document.getElementById(kind === 'digital' ? 'upDigitalFiles' : 'upScannedFiles');
+  const files = [...input.files];
   if (!files.length) return;
-  addUploadFiles(files);
-  document.getElementById('upFile').value = '';
+  addUploadFiles(files, kind);
+  input.value = '';
 }
-function fileDropped(event) {
+function clearUploadFiles() {
+  UPLOAD_FILES_SELECTED = [];
+  document.getElementById('upDigitalFiles').value = '';
+  document.getElementById('upScannedFiles').value = '';
+  document.getElementById('uploadSelection').style.display = 'none';
+  setText('uploadZoneTxt', '');
+}
+function fileDropped(event, kind) {
   const files = [...(event.dataTransfer?.files || [])];
-  if (files.length) addUploadFiles(files);
+  if (!files.length) return;
+  addUploadFiles(files, kind);
+}
+function addUploadKeyword(value) {
+  const input = document.getElementById('upKeywordInput');
+  const keyword = String(value ?? input?.value ?? '').trim();
+  if (!keyword) return;
+  if (keyword.includes(',')) { toast('Add one keyword tag at a time; commas are not allowed.', 'err'); return; }
+  if (keyword.length > 50) { toast('Keyword tags can be up to 50 characters.', 'err'); return; }
+  if (!UPLOAD_KEYWORDS_SELECTED.some(tag => tag.toLocaleLowerCase() === keyword.toLocaleLowerCase())) {
+    UPLOAD_KEYWORDS_SELECTED.push(keyword);
+  }
+  if (input) input.value = '';
+  renderUploadKeywords();
+}
+function removeUploadKeyword(index) {
+  UPLOAD_KEYWORDS_SELECTED.splice(index, 1);
+  renderUploadKeywords();
+}
+function renderUploadKeywords() {
+  const chips = document.getElementById('upKeywordChips');
+  if (!chips) return;
+  chips.innerHTML = UPLOAD_KEYWORDS_SELECTED.map((tag, i) =>
+    `<span class="keyword-chip">${esc(tag)}<button type="button" aria-label="Remove ${esc(tag)}" onclick="removeUploadKeyword(${i})">&times;</button></span>`
+  ).join('');
+  const popular = (LOOKUPS.popularKeywords || []).filter(k =>
+    !UPLOAD_KEYWORDS_SELECTED.some(tag => tag.toLocaleLowerCase() === String(k.name).toLocaleLowerCase())
+  );
+  const popularEl = document.getElementById('upPopularKeywords');
+  if (popularEl) popularEl.innerHTML = popular.length ? popular.map(k =>
+    `<button type="button" class="popular-keyword" data-keyword="${esc(k.name)}" onclick="addUploadKeyword(this.dataset.keyword)">${esc(k.name)} <small>${k.uses}</small></button>`
+  ).join('') : '<span class="hint">No popular tags yet.</span>';
+  const hidden = document.getElementById('upKeywords');
+  if (hidden) hidden.value = UPLOAD_KEYWORDS_SELECTED.join(', ');
 }
 function renderUploadAuthorOptions() {
   const options = document.getElementById('upAuthorOptions');
@@ -1670,7 +1759,7 @@ async function submitUpload() {
   fd.append('year',          document.getElementById('upYear').value);
   fd.append('access_status', document.getElementById('upAccess').value);
   fd.append('abstract',      document.getElementById('upAbstract').value.trim());
-  fd.append('keywords',      document.getElementById('upKeywords').value.trim());
+  fd.append('keywords',      UPLOAD_KEYWORDS_SELECTED.join(', '));
   fd.append('agenda_ids[]',  document.getElementById('upAgenda').value);
 
   const d = await API.form('upload.php', fd);
@@ -1704,17 +1793,38 @@ async function submitUpload() {
 
     ['upTitle', 'upAuthorSearch', 'upAbstract', 'upKeywords'].forEach(id => document.getElementById(id).value = '');
     UPLOAD_AUTHORS_SELECTED = [];
+    UPLOAD_AUTHORS_DEFAULTED = false;
+    UPLOAD_KEYWORDS_SELECTED = [];
     renderUploadAuthorOptions();
-    document.getElementById('upFile').value = '';
-    UPLOAD_FILES_SELECTED = [];
-    setText('uploadZoneTxt', 'Click to choose one or more PDF, DOCX, or scanned files');
-    document.getElementById('uploadZone').style.borderColor = '';
+    renderUploadKeywords();
+    clearUploadFiles();
     loadLookups();
   }
 }
 
 /* ------------------ ACTIVITY LOGS ------------------ */
 let LOG_WEEK_OFFSET = 0;
+async function verifyAuditLogChain() {
+  const status = document.getElementById('logIntegrityStatus');
+  const button = document.querySelector('.log-integrity-actions button');
+  if (!status) return;
+  status.className = 'log-integrity-status';
+  status.textContent = 'Verifying…';
+  if (button) button.disabled = true;
+  try {
+    const d = await API.get('log_integrity.php');
+    if (!d.ok) throw new Error(d.msg || 'Could not verify the audit log.');
+    status.classList.add(d.valid ? 'valid' : 'invalid');
+    status.textContent = d.valid
+      ? `LogCrypt verified ${d.entries} entr${d.entries === 1 ? 'y' : 'ies'}`
+      : `Integrity problem detected at log ${d.failedLogId || 'chain head'}`;
+  } catch (error) {
+    status.classList.add('invalid');
+    status.textContent = error.message || 'Audit log verification failed.';
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
 async function renderLogs(filter, weekOffset = 0) {
   const el = document.getElementById('logsBody');
   if (!el) return;

@@ -218,9 +218,9 @@ case 'delete':
 
     try {
         $pdo->beginTransaction();
-        // Preserve audit and analytics rows while removing their direct link
-        // to the deleted login account.
-        foreach (['activity_log', 'search_log', 'research_view'] as $table) {
+        // Keep LogCrypt activity rows immutable; analytics rows can drop the
+        // account link while retaining aggregate history.
+        foreach (['search_log', 'research_view'] as $table) {
             $pdo->prepare("UPDATE {$table} SET user_id = NULL WHERE user_id = ?")->execute([$target]);
         }
         foreach (['receiver_id', 'decided_by'] as $column) {

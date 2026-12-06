@@ -18,7 +18,7 @@ header('Expires: 0');
 <title>SRAMS &middot; <?= htmlspecialchars($_SESSION['name']) ?></title>
 <link rel="icon" href="hnuseal.png">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261201-4">
+<link rel="stylesheet" href="assets/style.css?v=20261204-3">
 </head>
 <body>
 <div class="app">
@@ -55,6 +55,7 @@ header('Expires: 0');
 /* Handed from PHP to JavaScript. The permission list is used only to
    show or hide controls; every endpoint checks it again on the server. */
 const SESSION = {
+  userId:       <?= json_encode($_SESSION['user_id']) ?>,
   role:        <?= json_encode($_SESSION['role']) ?>,
   baseRole:    <?= json_encode($_SESSION['base_role']) ?>,
   progId:      <?= json_encode($_SESSION['prog_id'] ?? null) ?>,
@@ -66,7 +67,7 @@ const SESSION = {
 <script src="assets/qrcode-generator.js?v=20261107-2"></script>
 <script src="assets/qrcode-generator-utf8.js?v=20261107-2"></script>
 <script src="assets/qr-payload.js?v=20261107-3"></script>
-<script src="assets/app.js?v=20261201-16"></script>
+<script src="assets/app.js?v=20261204-5"></script>
 <script>initApp(SESSION.role);</script>
 </body>
 </html>

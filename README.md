@@ -76,8 +76,12 @@ a semantic search; new or edited abstracts are refreshed on the next search.
 
 ### OCR for scanned research
 
-PDFs with a text layer are extracted directly. Image-only PDF pages and uploaded
-JPG/PNG scans are recognized with Tesseract, and the resulting text is stored in`file.ocr_text` so keyword search can find it. The uploaded PDF itself is keptunchanged. The local Windows launcher starts the OCR queue worker automatically.
+Choose the PDF/DOCX path for digital manuscripts or the scanned-pages path for
+scanned PDFs and JPG/PNG pages; both paths support multiple files. Image-only PDF
+pages and uploaded scans are recognized with Tesseract. The worker adds an
+invisible searchable text layer to scanned PDFs and converts image scans into
+searchable PDFs. Extracted text is also stored in `file.ocr_text` for keyword
+search. The local Windows launcher starts the OCR queue worker automatically.
 
 For a separate XAMPP setup, install Tesseract 5 with English and Filipino language data,
 install PyMuPDF into the Python environment, then keep the workerrunning:
@@ -88,13 +92,53 @@ Retry failed files with `php scripts/ocr_pending.php --retry-failed`.
 Set `SRAMS_OCR_LANGUAGE` to a `+`-separated Tesseract language list to use other
 trained data, such as `eng+fil`.
 
+### File integrity ledger and LogCrypt
+
+On an existing database, apply the integrity migration, then establish a
+baseline for files already in the archive:
+
+    php scripts/apply_integrity_migration.php
+    php scripts/backfill_integrity.php
+
+New uploads are SHA-256 hashed and recorded in an append-only, hash-linked
+ledger. If OCR creates a searchable PDF, the ledger records both the uploaded
+source hash and the derived PDF hash. File retrieval checks the ledger and the
+stored bytes before serving a document. Existing files are baselined from the
+bytes present when the backfill runs; this protects them from future changes but
+cannot establish whether they were changed before that initial baseline.
+
+LogCrypt chains and HMAC-seals activity-log entries. Set
+`SRAMS_LOGCRYPT_KEY` to the same random secret on every application server and
+keep it backed up; local development creates a private key under `.runtime/`.
+The included server router and Apache rule block web access to `.runtime/`.
+The Activity logs page has a **Verify log integrity** action. The local file
+ledger is tamper-evident but is not replicated across independent blockchain
+nodes; independent public-chain anchoring requires a selected network and its
+transaction credentials.
+
 ### Email notifications and password verification
 
-Configure the PHP server's mail transport before relying on notifications.
-`sendMailMessage()` uses PHP `mail()` and `MAIL_FROM` in `config/db.php`; on a
-local Windows/XAMPP setup, configure PHP to use an SMTP relay or local mail
-server, then restart Apache. The application reports when delivery fails and
-does not claim that a message was sent.
+Configure an SMTP relay before relying on notifications. SRAMS uses SMTP when
+`SRAMS_SMTP_HOST` is set (or `SRAMS_MAIL_TRANSPORT=smtp`); otherwise it falls
+back to PHP `mail()`. Set these environment variables on the web server process
+and restart it:
+
+    SRAMS_MAIL_TRANSPORT=smtp
+    SRAMS_SMTP_HOST=<institution SMTP host>
+    SRAMS_SMTP_PORT=587
+    SRAMS_SMTP_SECURE=tls
+    SRAMS_SMTP_USERNAME=<SMTP account>
+    SRAMS_SMTP_PASSWORD=<SMTP password or app password>
+    SRAMS_MAIL_FROM=<approved sender address>
+    SRAMS_MAIL_FROM_NAME=SRAMS
+
+Use `SRAMS_SMTP_SECURE=ssl` with port 465 for implicit TLS, or `none` only for
+a trusted local relay. SMTP username and password may both be omitted when the
+relay does not require authentication. Keep credentials outside the repository.
+The sender address must be permitted by the SMTP provider. The app reports when
+the relay rejects a message; successful SMTP acceptance means the relay took
+responsibility for delivery, but the recipient's mail provider may still delay
+or reject it.
 
 On an existing database, apply the password verification challenge table once:
 

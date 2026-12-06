@@ -9,9 +9,12 @@ $q              = trim($_GET['q'] ?? '');
 $program        = trim($_GET['program'] ?? '');
 $year           = trim($_GET['year'] ?? '');
 $agenda         = trim($_GET['agenda'] ?? '');
+$author         = trim($_GET['author'] ?? '');
+$keyword        = trim($_GET['keyword'] ?? '');
+$access         = trim($_GET['access'] ?? '');
 $restrictedOnly = !empty($_GET['restricted_only']);
 
-$sql = "SELECT rw.research_id, rw.research_title, rw.abstract, rw.year_completed,
+$sql = "SELECT rw.research_id, rw.research_title, rw.abstract, rw.keywords, rw.year_completed,
                rw.access_status::text AS access_status, p.prog_code, p.prog_name,
                STRING_AGG(DISTINCT ra.agenda_title, ', ') AS agenda,
                STRING_AGG(DISTINCT au.author_name, ' · ') AS authors
@@ -34,6 +37,27 @@ if ($q !== '') {
 
 if ($program !== '') { $sql .= " AND p.prog_code = ?";         $params[] = $program; }
 if ($year    !== '') { $sql .= " AND rw.year_completed = ?";   $params[] = (int) $year; }
+if ($author !== '') {
+    $authorId = filter_var($author, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if (!$authorId) jsonResponse(['ok'=>false, 'msg'=>'Choose a valid author filter.'], 422);
+    $sql .= " AND EXISTS (SELECT 1 FROM research_author author_filter
+                          WHERE author_filter.research_id = rw.research_id
+                            AND author_filter.author_user_id = ?)";
+    $params[] = $authorId;
+}
+if ($keyword !== '') {
+    $sql .= " AND EXISTS (SELECT 1
+                          FROM regexp_split_to_table(COALESCE(rw.keywords, ''), ',') AS keyword_filter(tag)
+                          WHERE lower(btrim(keyword_filter.tag)) = lower(?))";
+    $params[] = $keyword;
+}
+if ($access !== '') {
+    if (!in_array($access, ['public','restricted'], true)) {
+        jsonResponse(['ok'=>false, 'msg'=>'Choose a valid access filter.'], 422);
+    }
+    $sql .= " AND rw.access_status = ?::access_stat_t";
+    $params[] = $access;
+}
 
 // Activity Diagram Alignment: Filter specifically for restricted works
 if ($restrictedOnly) {
@@ -66,6 +90,7 @@ jsonResponse([
         'id'         => (int) $r['research_id'],
         'title'      => $r['research_title'],
         'abstract'   => $r['abstract'],
+        'keywords'   => array_values(array_filter(array_map('trim', explode(',', (string) ($r['keywords'] ?? ''))), fn($tag) => $tag !== '')),
         'authors'    => $r['authors'] ?? '',
         'program'    => $r['prog_code'],
         'programName'=> $r['prog_name'],

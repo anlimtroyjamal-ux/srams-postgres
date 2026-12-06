@@ -23,6 +23,29 @@ $semanticStderrPath = Join-Path $runtimeRoot 'semantic-server.stderr.log'
 $ocrStdoutPath = Join-Path $runtimeRoot 'ocr-worker.stdout.log'
 $ocrStderrPath = Join-Path $runtimeRoot 'ocr-worker.stderr.log'
 
+# Give the bundled PHP/OpenSSL runtime the Windows trusted root certificates
+# so outbound SMTP over TLS can validate the relay certificate.
+$caBundlePath = Join-Path $runtimeRoot 'php\extras\ssl\windows-ca-bundle.pem'
+$caBundleDirectory = Split-Path -Parent $caBundlePath
+if (-not (Test-Path -LiteralPath $caBundleDirectory)) {
+    New-Item -ItemType Directory -Path $caBundleDirectory -Force | Out-Null
+}
+$rootCertificates = @(
+    Get-ChildItem -Path 'Cert:\LocalMachine\Root', 'Cert:\CurrentUser\Root' -ErrorAction SilentlyContinue |
+        Sort-Object Thumbprint -Unique
+)
+if (-not $rootCertificates.Count) {
+    throw 'Windows trusted root certificates could not be read; secure SMTP certificate validation is unavailable.'
+}
+$certificatePem = foreach ($certificate in $rootCertificates) {
+    '-----BEGIN CERTIFICATE-----'
+    [Convert]::ToBase64String($certificate.RawData, [Base64FormattingOptions]::InsertLineBreaks)
+    '-----END CERTIFICATE-----'
+    ''
+}
+[System.IO.File]::WriteAllLines($caBundlePath, [string[]] $certificatePem, [System.Text.Encoding]::ASCII)
+$env:SRAMS_SMTP_CA_FILE = $caBundlePath
+
 foreach ($requiredPath in @(
     (Join-Path $postgresBin 'postgres.exe'),
     (Join-Path $postgresBin 'pg_ctl.exe'),

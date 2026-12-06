@@ -11,7 +11,7 @@ $groups = [
     ],
     'access'   => [
         'accepted_request', 'rejected_request', 'request_view',
-        'open_file', 'blocked_file_access'
+        'open_file', 'blocked_file_access', 'file_integrity_failure'
     ],
     'account'  => [
         'grant_role', 'revoke_role', 'create_faculty', 'upload_class_list',
@@ -31,7 +31,9 @@ $weekStart = (new DateTimeImmutable('monday this week'))->modify('-' . $weekOffs
 $nextWeekStart = $weekStart->modify('+1 week');
 
 $sql = "SELECT l.action, l.details, l.log_date,
-               COALESCE(a.name, f.name, s.name, u.email, 'system') AS actor
+        COALESCE(a.name, f.name, s.name, u.email,
+                 CASE WHEN l.user_id IS NULL THEN 'system'
+                      ELSE 'Former account #' || l.user_id::text END) AS actor
         FROM activity_log l
         LEFT JOIN app_user u        ON u.user_id = l.user_id
         LEFT JOIN admin_head a  ON a.user_id = u.user_id
@@ -73,7 +75,7 @@ $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 
 $red  = ['restrict_research', 'archive_research', 'rejected_request',
-         'login_failed', 'blocked_file_access', 'revoke_role', 'set_account_inactive'];
+         'login_failed', 'blocked_file_access', 'file_integrity_failure', 'revoke_role', 'set_account_inactive'];
 $gold = ['create_agenda', 'update_agenda', 'approve_agenda', 'deny_agenda', 'archive_agenda', 'restore_agenda',
          'upload_class_list', 'grant_role', 'create_faculty', 'change_password'];
 

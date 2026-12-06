@@ -12,6 +12,9 @@ if (strlen($q) > 400) jsonResponse(['ok' => false, 'msg' => 'Search questions mu
 $program = trim($_GET['program'] ?? '');
 $year    = trim($_GET['year'] ?? '');
 $agenda  = trim($_GET['agenda'] ?? '');
+$author  = trim($_GET['author'] ?? '');
+$keyword = trim($_GET['keyword'] ?? '');
+$access  = trim($_GET['access'] ?? '');
 $model   = SEMANTIC_MODEL_NAME;
 
 $sql = "SELECT rw.research_id, rw.research_title, rw.abstract, rw.keywords,
@@ -31,6 +34,27 @@ $params = [$model];
 
 if ($program !== '') { $sql .= " AND p.prog_code = ?";       $params[] = $program; }
 if ($year !== '')    { $sql .= " AND rw.year_completed = ?"; $params[] = (int) $year; }
+if ($author !== '') {
+    $authorId = filter_var($author, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if (!$authorId) jsonResponse(['ok'=>false, 'msg'=>'Choose a valid author filter.'], 422);
+    $sql .= " AND EXISTS (SELECT 1 FROM research_author author_filter
+                          WHERE author_filter.research_id = rw.research_id
+                            AND author_filter.author_user_id = ?)";
+    $params[] = $authorId;
+}
+if ($keyword !== '') {
+    $sql .= " AND EXISTS (SELECT 1
+                          FROM regexp_split_to_table(COALESCE(rw.keywords, ''), ',') AS keyword_filter(tag)
+                          WHERE lower(btrim(keyword_filter.tag)) = lower(?))";
+    $params[] = $keyword;
+}
+if ($access !== '') {
+    if (!in_array($access, ['public','restricted'], true)) {
+        jsonResponse(['ok'=>false, 'msg'=>'Choose a valid access filter.'], 422);
+    }
+    $sql .= " AND rw.access_status = ?::access_stat_t";
+    $params[] = $access;
+}
 
 $sql .= " GROUP BY rw.research_id, p.prog_code, p.prog_name, re.chunk_text, re.embedding";
 if ($agenda !== '') {
@@ -129,6 +153,7 @@ jsonResponse([
         'id'         => (int) $r['research_id'],
         'title'      => $r['research_title'],
         'abstract'   => $r['abstract'],
+        'keywords'   => array_values(array_filter(array_map('trim', explode(',', (string) ($r['keywords'] ?? ''))), static fn($tag) => $tag !== '')),
         'authors'    => $r['authors'] ?? '',
         'program'    => $r['prog_code'],
         'programName'=> $r['prog_name'],
