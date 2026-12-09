@@ -9,8 +9,21 @@ $errors = [
     'invalid'  => 'Incorrect email or password.',
     'inactive' => 'This account has been deactivated. Please contact the librarian.',
     'empty'    => 'Enter both your email and password.',
+    'cooldown' => 'You can try signing in now.',
 ];
-$error = $errors[$_GET['error'] ?? ''] ?? null;
+$errorCode = $_GET['error'] ?? '';
+$error = is_string($errorCode) ? ($errors[$errorCode] ?? null) : null;
+$email = $_GET['e'] ?? '';
+if ($errorCode === 'invalid' || $errorCode === 'cooldown') {
+    $email = $_SESSION['login_email'] ?? $email;
+}
+
+$cooldown = 0;
+if ($errorCode === 'cooldown' && isset($_SESSION['login_email'])) {
+    require_once __DIR__ . '/config/db.php';
+    require_once __DIR__ . '/includes/login_cooldown.php';
+    $cooldown = loginCooldownSeconds($pdo, $_SESSION['login_email']);
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -30,7 +43,13 @@ $error = $errors[$_GET['error'] ?? ''] ?? null;
       <div><strong>SRAMS</strong><span>Student Research Archive Management System</span></div>
     </div>
 
-    <?php if ($error): ?>
+    <?php if ($cooldown > 0): ?>
+      <div class="login-error" id="cooldown-message" role="status">
+        Too many incorrect sign-in attempts. Try again in
+        <span id="login-cooldown" role="timer" aria-live="off" data-seconds="<?= $cooldown ?>"><?= sprintf('%d:%02d', intdiv($cooldown, 60), $cooldown % 60) ?></span>.
+      </div>
+      <script src="assets/login-cooldown.js" defer></script>
+    <?php elseif ($error): ?>
       <div class="login-error"><?= htmlspecialchars($error) ?></div>
     <?php endif; ?>
 
@@ -41,7 +60,7 @@ $error = $errors[$_GET['error'] ?? ''] ?? null;
       <label for="email">Institutional email</label>
       <input id="email" name="email" type="email" required autofocus
              placeholder="name@hnu.edu.ph"
-             value="<?= htmlspecialchars($_GET['e'] ?? '') ?>">
+             value="<?= htmlspecialchars(is_string($email) ? $email : '') ?>">
     </div>
     <div class="field">
       <label for="password">Password</label>

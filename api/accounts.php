@@ -3,6 +3,7 @@
    POST /api/accounts.php  action=create_faculty|grant|revoke|toggle|set_status|delete */
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/login_cooldown.php';
 requireLogin();
 
 /** Which roles may the signed-in user hand out or take back? */
@@ -366,6 +367,7 @@ case 'reset_password':
         $pdo->prepare(
             "UPDATE app_user SET password = ?, must_change_pw = TRUE WHERE user_id = ?"
         )->execute([password_hash($temp, PASSWORD_DEFAULT), $target]);
+        clearLoginFailures($pdo, $user['email']);
         $pdo->prepare("DELETE FROM password_change_challenge WHERE user_id = ?")->execute([$target]);
         $pdo->commit();
     } catch (Throwable $e) {

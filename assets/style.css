@@ -129,7 +129,15 @@ tbody tr:hover{background:#FAFBF8}
 .searchbar{display:flex;gap:10px;margin-bottom:4px;flex-wrap:wrap}
 .searchbar input[type=text]{flex:1;min-width:220px;padding:11px 14px;border:1px solid var(--line);border-radius:9px}
 .searchbar select{padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:#fff}
-.results-meta{font-size:12.5px;color:var(--muted);padding:10px 2px;border-bottom:1px solid var(--line)}
+.search-results.card{padding:0;scroll-margin-top:16px}
+.search-results-heading{padding:18px 22px;border-bottom:1px solid var(--line);border-radius:var(--radius) var(--radius) 0 0;background:var(--paper)}
+.search-results-heading h3{margin:0;font-size:20px;color:inherit}
+.search-results-query{margin-top:4px;overflow-wrap:anywhere}
+.results-meta{margin-top:4px;font-size:13.5px;color:var(--muted)}
+.search-results-list{padding:0 22px}
+.semantic-results .search-results-heading{background:linear-gradient(135deg,var(--green-deep),var(--green));border-bottom:3px solid var(--gold);color:#fff}
+.semantic-results .search-results-heading h3{font-size:clamp(22px,3.5vw,28px)}
+.semantic-results .results-meta{color:#DCE7DB;font-weight:500}
 .result-item{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;min-width:0}
 .result-item-main{flex:1;min-width:0}
 .result-qr-wrap{padding-top:6px;flex:0 0 132px}

@@ -144,6 +144,14 @@ On an existing database, apply the password verification challenge table once:
 
     psql -U postgres -d srams_db -f database/migrations/20261107_password_change_challenge.sql
 
+Apply the sign-in cooldown migration on existing databases:
+
+    psql -h 127.0.0.1 -p 15432 -U postgres -d srams_db -f database/migrations/20261209_login_cooldown.sql
+
+Five incorrect sign-in attempts start a one-minute cooldown. Each further
+incorrect password after a cooldown adds one minute to the next cooldown.
+Successful sign-in and administrator password resets clear the failed attempts.
+
 To add the current college and program catalog to an existing database, apply:
 
     psql -h 127.0.0.1 -p 15432 -U postgres -d srams_db -f database/migrations/20261127_program_catalog.sql
@@ -151,6 +159,11 @@ To add the current college and program catalog to an existing database, apply:
 The migration is safe to re-run. It keeps the old general BSBA entry labeled as
 legacy so existing faculty and research records remain attached to their
 original program; the three current BSBA majors are available for new records.
+
+Apply the research-output permissions migration on existing databases.
+Librarians can archive works, and program heads can restore them.
+
+    psql -h 127.0.0.1 -p 15432 -U postgres -d srams_db -f database/migrations/20261209_archive_only_admin.sql
 
 To enable Librarian agenda creation, updates, and archival in an existing database,
 apply the agenda permission migration and sign out and back in:

@@ -73,6 +73,13 @@ CREATE TABLE app_user (
 );
 CREATE INDEX idx_user_role ON app_user (user_role);
 
+-- [ADDED] Sign-in cooldowns apply to both known and unknown email addresses.
+CREATE TABLE login_attempt (
+  email_key       CHAR(64) PRIMARY KEY,
+  failed_attempts INTEGER NOT NULL CHECK (failed_attempts > 0),
+  cooldown_until  TIMESTAMPTZ
+);
+
 CREATE TABLE password_change_challenge (
   user_id               INT PRIMARY KEY REFERENCES app_user(user_id) ON DELETE CASCADE,
   new_password_hash     VARCHAR(255) NOT NULL,
@@ -418,6 +425,7 @@ INSERT INTO permission (permission_key, description) VALUES
  ('update_research',        'Update research information'),
  ('restrict_research',      'Restrict research output'),
  ('archive_research',       'Archive research outputs'),
+ ('restore_research',       'Restore archived research outputs'),
  ('accept_view_request',    'Accept view requests'),
  ('reject_view_request',    'Reject view requests'),
  ('request_view',           'Request to view published works'),
@@ -454,7 +462,7 @@ INSERT INTO role_permission (user_role, permission_key) VALUES
  ('librarian','filter_results'),('librarian','search_semantic'),
  ('librarian','change_password'),
  -- Program Head
- ('program_head','archive_research'),('program_head','view_agenda'),
+ ('program_head','archive_research'),('program_head','restore_research'),('program_head','view_agenda'),
  ('program_head','manage_agenda'),('program_head','archive_agenda'),
  ('program_head','create_faculty'),('program_head','grant_class_adviser'),
  ('program_head','view_logs'),('program_head','view_dashboard'),

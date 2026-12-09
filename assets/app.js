@@ -167,9 +167,10 @@ search: `<section class="page" id="page-search">
     <h3><span class="spark">&#10022;</span> Intelligent search</h3>
     <p>Ask in plain language &mdash; the system matches meaning, not just keywords.</p>
     <div class="row">
-      <input type="text" id="aiQuery" placeholder="e.g. studies about helping farmers with technology"
+      <input type="text" id="aiQuery" aria-label="Intelligent search query"
+             placeholder="e.g. studies about helping farmers with technology"
              onkeydown="if(event.key==='Enter')runAiSearch()">
-      <button class="btn btn-gold" onclick="runAiSearch()">Search</button>
+      <button class="btn btn-gold" aria-label="Run Intelligent search" onclick="runAiSearch()">Search</button>
     </div>
   </div>
   <div class="card"><h3>Traditional search</h3>
@@ -183,9 +184,15 @@ search: `<section class="page" id="page-search">
       <select id="fAccess"  onchange="renderResults()"><option value="">All access levels</option><option value="public">Public</option><option value="restricted">Restricted</option></select>
       <button class="btn btn-ghost" onclick="clearFilters()">Clear</button>
     </div>
-    <div class="results-meta" id="resultsMeta"></div>
-    <div id="results"></div>
   </div>
+  <section class="card search-results" id="searchResults" aria-labelledby="resultsTitle">
+    <header class="search-results-heading">
+      <h3 id="resultsTitle" tabindex="-1">Traditional search results</h3>
+      <p class="search-results-query" id="resultsQuery" hidden></p>
+      <p class="results-meta" id="resultsMeta" role="status"></p>
+    </header>
+    <div class="search-results-list" id="results"></div>
+  </section>
 </section>`,
 
 upload: `<section class="page" id="page-upload">
@@ -240,7 +247,7 @@ upload: `<section class="page" id="page-upload">
 
 outputs: `<section class="page" id="page-outputs">
   <div class="page-head">
-    <div><h2>Manage research outputs</h2><p>Update details, restrict access, or archive records</p></div>
+    <div><h2>Manage research outputs</h2><p id="outputsSub"></p></div>
     <input type="search" id="outputsFilter" name="research-title-filter" autocomplete="off"
            placeholder="Filter by title&hellip;" oninput="debouncedOutputs()"
            style="padding:9px 13px;border:1px solid var(--line);border-radius:9px;min-width:220px">
@@ -861,9 +868,11 @@ function sparkline(values) {
 
 /* ------------------ SEARCH ------------------ */
 let searchTimer;
+let searchRequestId = 0;
 let activeSearchMode = 'keyword';
 function debouncedSearch() {
   activeSearchMode = 'keyword';
+  searchRequestId++;
   clearTimeout(searchTimer);
   searchTimer = setTimeout(renderResults, 300);
 }
@@ -947,31 +956,49 @@ function qrErrorMessage(error) {
   return error && error.message ? error.message : String(error);
 }
 
-async function renderResults() {
+async function renderResults({ reveal = false } = {}) {
+  const panel = document.getElementById('searchResults');
+  if (!panel) return;
+  clearTimeout(searchTimer);
+  const requestId = ++searchRequestId;
+  const title = document.getElementById('resultsTitle');
+  const queryLabel = document.getElementById('resultsQuery');
   const meta = document.getElementById('resultsMeta');
-  const box  = document.getElementById('results');
-  if (!meta) return;
-  meta.textContent = 'Searching\u2026';
-  const semantic = activeSearchMode === 'semantic'
-    && document.getElementById('aiQuery').value.trim() !== '';
+  const box = document.getElementById('results');
+  const intelligentQuery = document.getElementById('aiQuery').value.trim();
+  const semantic = activeSearchMode === 'semantic' && intelligentQuery !== '';
+  const query = semantic ? intelligentQuery : document.getElementById('kwQuery').value.trim();
+
+  panel.classList.toggle('semantic-results', semantic);
+  title.textContent = semantic ? 'Intelligent search results' : 'Traditional search results';
+  queryLabel.hidden = !semantic;
+  queryLabel.textContent = semantic ? `“${query}”` : '';
+  meta.textContent = semantic ? 'Finding related research…' : 'Searching…';
+  box.textContent = '';
+  box.setAttribute('aria-busy', 'true');
+  if (reveal) {
+    title.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: 'start', inline: 'nearest' });
+  }
+
   const d = await API.get(semantic ? 'semantic_search.php' : 'search.php', {
-    q:       document.getElementById(semantic ? 'aiQuery' : 'kwQuery').value.trim(),
+    q:       query,
     program: document.getElementById('fProgram').value,
     year:    document.getElementById('fYear').value,
     agenda:  document.getElementById('fAgenda').value,
     author:  document.getElementById('fAuthor').value,
     keyword: document.getElementById('fKeyword').value,
     access:  document.getElementById('fAccess').value,
-  });
+  }).catch(() => ({ ok: false }));
+  if (requestId !== searchRequestId) return;
+  box.removeAttribute('aria-busy');
   if (!d.ok) {
-    meta.textContent = '';
-    box.innerHTML = emptyBox('Search unavailable', d.msg || 'Please try again.');
+    meta.textContent = 'Search unavailable';
+    box.innerHTML = `<p class="empty">${esc(d.msg || 'Please try again.')}</p>`;
     return;
   }
   LAST_RESULTS = d.results;
-  meta.textContent = d.count
-    ? `${d.count} research output${d.count > 1 ? 's' : ''} found${semantic ? ' by semantic similarity' : ''}`
-    : '';
+  meta.textContent = `${d.count} research output${d.count === 1 ? '' : 's'} ${semantic && d.count ? 'ranked by similarity' : 'found'}`;
   box.innerHTML = d.count
     ? d.results.map(p => {
         const qrHtml = p.abstract ? `<div class="result-qr">
@@ -988,8 +1015,9 @@ async function renderResults() {
             ${qrHtml ? `<div class="result-qr-wrap">${qrHtml}</div>` : ''}
           </div>`;
       }).join('')
-    : emptyBox('No matching research outputs',
-               'Try fewer filters, or ask the intelligent search in plain language.');
+    : emptyBox('No matching research outputs', semantic
+        ? 'Try rephrasing your question or using fewer filters.'
+        : 'Try different keywords or use Intelligent search.');
   renderResultQrs();
 }
 function clearFilters() {
@@ -1004,7 +1032,7 @@ async function runAiSearch() {
   const q = document.getElementById('aiQuery').value.trim();
   if (!q) { toast('Type a question first', 'err'); return; }
   activeSearchMode = 'semantic';
-  await renderResults();
+  await renderResults({ reveal: true });
 }
 
 /* ------------------ VIEWER ------------------ */
@@ -1101,25 +1129,33 @@ async function renderOutputs() {
   if (!d.ok) { tb.innerHTML = rowMsg(4, d.msg || 'Not available'); return; }
   OUTPUT_CACHE = d.results;
 
+  setText('outputsSub', [
+    d.canUpdate && 'Update details',
+    d.canRestrict && 'Manage access',
+    d.canArchive && 'Archive records',
+    d.canRestore && 'Restore archived records',
+  ].filter(Boolean).join(' · '));
+
   tb.innerHTML = d.results.length ? d.results.map(o => {
     const access = o.archived   ? '<span class="tag grey">Archived</span>'
                  : o.restricted ? '<span class="tag red">Restricted</span>'
                  : '<span class="tag">Public</span>';
-    let actions;
+    const actions = [];
     if (o.archived) {
-      actions = d.canArchive
-        ? `<button class="btn btn-ghost btn-sm" onclick="outputAction(${o.id},'restore')">Restore</button>`
-        : '&mdash;';
+      if (d.canRestore)
+        actions.push(`<button class="btn btn-ghost btn-sm" onclick="outputAction(${o.id},'restore')">Restore</button>`);
     } else {
-      actions = `<button class="btn btn-ghost btn-sm" onclick="openEdit(${o.id})">Update info</button>
-        <button class="btn btn-ghost btn-sm" onclick="outputAction(${o.id},'${o.restricted ? 'unrestrict' : 'restrict'}')">${o.restricted ? 'Unrestrict' : 'Restrict'}</button>`;
+      if (d.canUpdate)
+        actions.push(`<button class="btn btn-ghost btn-sm" onclick="openEdit(${o.id})">Update info</button>`);
+      if (d.canRestrict)
+        actions.push(`<button class="btn btn-ghost btn-sm" onclick="outputAction(${o.id},'${o.restricted ? 'unrestrict' : 'restrict'}')">${o.restricted ? 'Unrestrict' : 'Restrict'}</button>`);
       if (d.canArchive)
-        actions += ` <button class="btn btn-ghost btn-sm" onclick="confirmArchive(${o.id})">Archive</button>`;
+        actions.push(`<button class="btn btn-ghost btn-sm" onclick="confirmArchive(${o.id})">Archive</button>`);
     }
     return `<tr style="${o.archived ? 'opacity:.5' : ''}">
       <td>${esc(o.title)}</td>
       <td>${esc(programLabel(o.program, o.programName))} &middot; ${esc(o.year)}</td>
-      <td>${access}</td><td style="white-space:nowrap">${actions}</td></tr>`;
+      <td>${access}</td><td style="white-space:nowrap">${actions.join(' ') || '&mdash;'}</td></tr>`;
   }).join('') : rowMsg(4, 'No research outputs to manage yet.');
 }
 
@@ -1131,7 +1167,7 @@ async function outputAction(id, action) {
 function confirmArchive(id) {
   const o = OUTPUT_CACHE.find(x => x.id === id);
   openConfirm('Archive this research output?',
-    `\u201C${o ? o.title : 'This output'}\u201D will be hidden from search results. It can be restored later.`,
+    `\u201C${o ? o.title : 'This output'}\u201D will be hidden from search results.`,
     async () => { closeModals(); await outputAction(id, 'archive'); });
 }
 

@@ -44,7 +44,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
 
-    jsonResponse(['ok'=>true, 'canArchive'=>can('archive_research'),
+    jsonResponse(['ok'=>true,
+      'canUpdate' => can('update_research'),
+      'canRestrict' => can('restrict_research'),
+      'canArchive' => can('archive_research'),
+      'canRestore' => can('restore_research'),
       'results' => array_map(fn($r) => [
         'id'         => (int) $r['research_id'],
         'title'      => $r['research_title'],
@@ -118,7 +122,7 @@ case 'archive':
     jsonResponse(['ok'=>true,'msg'=>'Research output archived']);
 
 case 'restore':
-    requirePermission('archive_research');
+    requirePermission('restore_research');
     $pdo->prepare(
         "UPDATE research_work SET work_status='active', archived_by=NULL, archived_at=NULL
          WHERE research_id = ?"
