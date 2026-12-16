@@ -33,7 +33,7 @@ if ($errorCode === 'cooldown' && isset($_SESSION['login_email'])) {
 <title>Sign in &middot; SRAMS</title>
 <link rel="icon" href="hnuseal.png">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/style.css?v=20261212-1">
 </head>
 <body>
 <div class="login-wrap">
@@ -77,7 +77,7 @@ if ($errorCode === 'cooldown' && isset($_SESSION['login_email'])) {
 
   <div class="login-art">
     <img class="seal-wm" src="hnuseal.png" alt="" aria-hidden="true">
-    <img class="crest"   src="hnuseal.png" alt="Holy Name University seal">
+    <div class="brand-mark crest"><img src="hnuseal.png" alt=""></div>
     <svg class="shelves" viewBox="0 0 600 800" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <g fill="none" stroke="#2E6B50" stroke-width="2">
         <line x1="0" y1="160" x2="600" y2="160"/><line x1="0" y1="320" x2="600" y2="320"/>

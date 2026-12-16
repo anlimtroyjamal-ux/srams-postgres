@@ -18,7 +18,7 @@ header('Expires: 0');
 <title>SRAMS &middot; <?= htmlspecialchars($_SESSION['name']) ?></title>
 <link rel="icon" href="hnuseal.png">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261209-3">
+<link rel="stylesheet" href="assets/style.css?v=20261212-1">
 </head>
 <body>
 <div class="app">
